@@ -93,7 +93,7 @@ def test_export_legacy_columns_and_no_mutation(db):
     before = db.read_bytes()
     book = load_workbook(BytesIO(export_season(db, 2)))
     sheet = book['Шаблон прайса']
-    assert [sheet.cell(1,i).value for i in range(1,9)] == ['ID','Описание','Опт. цена','Фото','Размеры','Поступление исход','Остатки','Наличие']
+    assert [sheet.cell(1,i).value for i in range(1,9)] == ['ID','Описание','Опт. ЦЕНА','Фото','Размеры','Поступление исход','Остатки исход','Наличие']
     assert sheet['I1'].value == 'Поступление_#2_2026-12-29'
     assert sheet['U1'].value.startswith('Заказ #2.')
     row = next(r for r in range(2,sheet.max_row+1) if sheet.cell(r,1).value == 1)

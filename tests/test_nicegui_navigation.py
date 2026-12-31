@@ -161,3 +161,37 @@ async def test_edit_cancel_restore_ui(tmp_path, monkeypatch):
         assert tuple(conn.execute('SELECT price,active FROM products WHERE id=1').fetchone()) == (4100,1)
         assert conn.execute('SELECT client_fio FROM orders WHERE id=1').fetchone()[0] == 'Обновлённый клиент'
         assert conn.execute('SELECT active FROM supply_batch WHERE id=1').fetchone()[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_catalog_all_and_inventory_form(tmp_path, monkeypatch):
+    from inventory_app.ui.operations import add_product
+    from inventory_app.ui.queries import read_database
+    db=tmp_path/'demo.db'
+    create_demo(db)
+    for n in range(30):
+        add_product(db,2,f'Товар {n}','M',100)
+    monkeypatch.setenv('BUSAUTOM_TEST_DB',str(db))
+    # Simulate the edited client grid; the backend must still validate and write it.
+    async def edited_data(self, **kwargs):
+        return [dict(id=1,actual=0),dict(id=2,actual=12)]
+    monkeypatch.setattr(ui.aggrid,'get_client_data',edited_data)
+    async def stop_editing(self,*args,**kwargs):
+        return None
+    monkeypatch.setattr(ui.aggrid,'run_grid_method',stop_editing)
+    async with user_simulation(main_file=Path(__file__).with_name('nicegui_test_app.py')) as user:
+        await user.open('/')
+        table=next(iter(user.find(marker='catalog-table').elements))
+        assert len(table.rows)==36
+        assert table.pagination['rowsPerPage']==0
+        user.find(marker='nav-Инвентаризация').click()
+        await user.should_see(marker='new-inventory')
+        user.find(marker='new-inventory').click()
+        await user.should_see(marker='inventory-grid')
+        user.find(marker='inventory-preview').click()
+        await user.should_see(marker='inventory-confirm')
+        user.find(marker='inventory-confirm').click()
+        await user.should_not_see(marker='inventory-confirm')
+    with read_database(db) as conn:
+        assert conn.execute('SELECT current_stock FROM products WHERE id=1').fetchone()[0]==0
+        assert conn.execute('SELECT current_stock FROM products WHERE id=2').fetchone()[0]==12

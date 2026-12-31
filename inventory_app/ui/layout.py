@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from .forms import product_form, transaction_form, confirm_status
 from .record_changes import set_product_active, set_order_active, set_supply_active
 from .excel_export import export_season
+from .inventory_form import inventory_form
 from .photos import photo_data, photo_url, resolve_photo
 from .queries import PROJECT_ROOT, read_database, season_list, inventory_snapshot, summary_grid
 
@@ -66,7 +67,10 @@ body.body--dark {
 .form-error {color:var(--danger);white-space:pre-line;}
 .cart-list {max-height:34vh;overflow-y:auto;}
 .cart-row {background:var(--hover);border-radius:15px;padding:10px;}
+.inventory-edit-cell {background:#fff3bf!important;color:#292b29!important;}
 .negative-stock {color:var(--danger)!important;font-weight:700;background:var(--danger-bg)!important;}
+.catalog-table .q-table__middle {max-height:65vh;overflow:auto;}
+.catalog-table thead tr th {position:sticky;top:0;z-index:1;}
 .summary-grid {--ag-background-color:var(--surface);--ag-foreground-color:var(--ink);
     --ag-header-background-color:var(--hover);--ag-header-foreground-color:var(--muted);
     --ag-border-color:var(--line);--ag-row-hover-color:var(--hover);}
@@ -78,12 +82,12 @@ def fmt_money(value):
     return f'{value:,.0f}'.replace(',', ' ') + ' ₽'
 
 
-def grid_table(records, fields, *, row_key='id', detail=None):
+def grid_table(records, fields, *, row_key='id', detail=None, pagination=15):
     columns = [{'name': field, 'label': label, 'field': field, 'sortable': True,
                 'align': 'left'} for field, label in fields]
     with ui.column().classes('w-full gap-2'):
         search = ui.input(placeholder='Поиск по таблице').props('outlined dense clearable').classes('w-full max-w-sm')
-        table = ui.table(columns=columns, rows=records, row_key=row_key, pagination=15,
+        table = ui.table(columns=columns, rows=records, row_key=row_key, pagination=pagination,
                          selection='single' if detail else None).classes('w-full')
         search.bind_value_to(table, 'filter')
         if detail:
@@ -262,7 +266,10 @@ def register(db_path, demo=False, writable=False):
                     order_table(data, orders[-10:][::-1], record_actions)
             elif page == 'Товары':
                 actions(['Товары'])
-                status = ui.select(['Все','Активные','Неактивные'], value='Все', label='Статус').props('outlined dense').classes('w-48')
+                with ui.row().classes('w-full items-center gap-4'):
+                    status = ui.select(['Все','Активные','Неактивные'], value='Все', label='Статус').props('outlined dense').classes('w-48')
+                    count = ui.label(f'В каталоге: {len(products)} из {len(products)} позиций').mark('catalog-count').classes('muted')
+                    page_size = ui.select({0:'Все (прокрутка)',25:'25 строк',50:'50 строк',100:'100 строк'}, value=0, label='Показывать').props('outlined dense').classes('w-48')
                 with ui.card().classes('w-full p-4'):
                     records = [dict(p, photo=photo_url(db_path, p['photo_path'])) for p in products]
                     def product_detail(p):
@@ -279,12 +286,18 @@ def register(db_path, demo=False, writable=False):
                             record_actions(dialog, 'товар', p)
                             ui.button('Закрыть', on_click=dialog.close).props('flat').classes('self-end')
                         dialog.open()
-                    table = grid_table(records,[('photo','Фото'),('id','ID'),('name','Наименование'),('size','Размер'),('price','Цена, ₽'),('stock','Наличие'),('status','Статус')],detail=product_detail)
+                    table = grid_table(records,[('photo','Фото'),('id','ID'),('name','Наименование'),('size','Размер'),('price','Цена, ₽'),('stock','Наличие'),('status','Статус')],detail=product_detail,pagination=0).classes('catalog-table').mark('catalog-table')
+                    table.props('virtual-scroll :rows-per-page-options="[0,25,50,100]"')
+                    def set_page_size(e):
+                        table.pagination = {'page':1,'rowsPerPage':e.value}
+                        table.update()
+                    page_size.on_value_change(set_page_size)
                     table.add_slot('body-cell-photo','''<q-td :props="props"><q-img v-if="props.row.photo" :src="props.row.photo" fit="contain" style="width:48px;height:48px" /><q-icon v-else name="image_not_supported" size="24px" color="grey-5" /></q-td>''')
                     table.add_slot('body-cell-stock','''<q-td :props="props"><span :class="props.value < 0 ? 'negative-stock' : 'text-weight-medium'">{{ props.value ?? '—' }}</span></q-td>''')
                     def filter_status(e):
                         table.rows = [p for p in records if e.value=='Все' or bool(p['active'])==(e.value=='Активные')]
                         table.selected = []
+                        count.set_text(f'В каталоге: {len(table.rows)} из {len(records)} позиций')
                         table.update()
                     status.on_value_change(filter_status)
                     ui.label('Отметьте строку, чтобы открыть карточку товара и действия. Фото можно загрузить или заменить в карточке товара.').classes('text-xs muted')
@@ -324,10 +337,29 @@ def register(db_path, demo=False, writable=False):
                 with ui.card().classes('w-full p-4'):
                     grid_table(records,[('id','Номер'),('date','Дата'),('quantity','Единиц товара'),('status','Статус')],detail=supply_detail)
             elif page == 'Инвентаризация':
+                with ui.row().classes('w-full justify-between items-center'):
+                    ui.label('Физический пересчёт наличия и история проверок').classes('muted')
+                    button=ui.button('Новая инвентаризация',icon='fact_check',
+                                     on_click=lambda:inventory_form(db_path,season_id,products,content.refresh)).mark('new-inventory').classes('action-button')
+                    button.set_enabled(can_edit and bool(products))
+                checks={}
+                for item in data['inventory']:
+                    check=checks.setdefault(item['id'],dict(id=item['id'],date=item['date'],
+                          kind={'full':'Полная','partial':'Частичная','legacy':'Исходный / старый учёт'}.get(item['kind'],'Исходный / старый учёт'),
+                          count=0,adjusted=0,plus=0,minus=0))
+                    check['count']+=1
+                    check['adjusted']+=bool(item['difference'])
+                    check['plus']+=max(0,item['difference'])
+                    check['minus']+=min(0,item['difference'])
+                def check_detail(check):
+                    entries=[dict(i,line_id=n) for n,i in enumerate(data['inventory']) if i['id']==check['id']]
+                    item_dialog(f"Инвентаризация №{check['id']} • {check['kind']}",entries,
+                                [('product_id','ID'),('name','Товар'),('size','Размер'),('expected_remain','Было'),
+                                 ('actual_remain','Стало'),('difference','Разница')])
                 with ui.card().classes('w-full p-4'):
-                    ui.label('История проверок (поля прежнего Excel-учёта)').classes('text-lg font-medium')
-                    grid_table([dict(i,line_id=n) for n,i in enumerate(data['inventory'])],
-                               [('id','Проверка'),('date','Дата'),('name','Товар'),('size','Размер'),('expected_remain','Было'),('actual_remain','Стало'),('difference','Разница')],row_key='line_id')
+                    ui.label('История проверок').classes('text-lg font-medium')
+                    grid_table(list(checks.values()), [('id','Проверка'),('date','Дата'),('kind','Тип'),
+                               ('count','Проверено'),('adjusted','Расхождений'),('plus','Излишек'),('minus','Недостача')], detail=check_detail)
             elif page == 'Сезоны':
                 with ui.card().classes('w-full p-4'):
                     grid_table([dict(s,status_label='Активный' if s['status']=='active' else 'Закрыт') for s in seasons],

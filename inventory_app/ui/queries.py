@@ -56,8 +56,9 @@ def inventory_snapshot(conn, season_id):
         FROM supply_items i JOIN supply_batch b ON b.id = i.supply_batch_id
         JOIN products p ON p.id = i.product_id WHERE b.season_id = ?
     """, (season_id,))
-    inventory = rows(conn, """
-        SELECT c.id, c.date, i.product_id, p.name, p.size, i.expected_remain,
+    check_kind = "c.kind" if "kind" in {r["name"] for r in conn.execute("PRAGMA table_info(inventory_check)")} else "'legacy'"
+    inventory = rows(conn, f"""
+        SELECT c.id, c.date, {check_kind} AS kind, i.product_id, p.name, p.size, i.expected_remain,
                i.actual_remain, i.difference
         FROM inventory_check c JOIN inventory_items i ON i.inventory_check_id = c.id
         JOIN products p ON p.id = i.product_id WHERE c.season_id = ? ORDER BY c.id DESC, p.id

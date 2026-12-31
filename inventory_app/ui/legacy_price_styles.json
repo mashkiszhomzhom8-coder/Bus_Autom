@@ -1,0 +1,153 @@
+{
+  "header": [
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><color rgb=\"FFC00000\"/><sz val=\"10\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right style=\"medium\"><color indexed=\"64\"/></right><top style=\"medium\"><color indexed=\"64\"/></top><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"top\" wrapText=\"1\"/>",
+      "number_format": "0"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><b val=\"1\"/><sz val=\"12\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right style=\"medium\"><color indexed=\"64\"/></right><top style=\"medium\"><color indexed=\"64\"/></top><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0.00"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><b val=\"1\"/><color rgb=\"FFC00000\"/><sz val=\"12\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right style=\"medium\"><color indexed=\"64\"/></right><top style=\"medium\"><color indexed=\"64\"/></top><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><b val=\"1\"/><sz val=\"14\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top style=\"medium\"><color indexed=\"64\"/></top><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0.00"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><sz val=\"10\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right/><top style=\"medium\"><color indexed=\"64\"/></top><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"top\" wrapText=\"1\"/>",
+      "number_format": "General"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"10\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right style=\"medium\"><color indexed=\"64\"/></right><top style=\"medium\"><color indexed=\"64\"/></top><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"top\" wrapText=\"1\"/>",
+      "number_format": "0"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"10\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom/><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"top\" wrapText=\"1\"/>",
+      "number_format": "General"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"10\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom/><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"top\" wrapText=\"1\"/>",
+      "number_format": "General"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><charset val=\"204\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"12\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom/><diagonal/></border>",
+      "alignment": "<alignment wrapText=\"1\"/>",
+      "number_format": "General"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><charset val=\"204\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"12\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom/><diagonal/></border>",
+      "alignment": "<alignment wrapText=\"1\"/>",
+      "number_format": "General"
+    }
+  ],
+  "body": [
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><color rgb=\"FFC00000\"/><sz val=\"10\"/></font>",
+      "fill": "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFFFFFF\"/><bgColor rgb=\"FF000000\"/></patternFill></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right style=\"medium\"><color indexed=\"64\"/></right><top style=\"thin\"><color indexed=\"64\"/></top><bottom style=\"thin\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><b val=\"1\"/><color indexed=\"8\"/><sz val=\"12\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right style=\"medium\"><color indexed=\"64\"/></right><top/><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0.00"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><b val=\"1\"/><color rgb=\"FFC00000\"/><sz val=\"12\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right style=\"medium\"><color indexed=\"64\"/></right><top/><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><color theme=\"1\"/><sz val=\"10\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom style=\"medium\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0.00"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><sz val=\"10\"/></font>",
+      "fill": "<fill><patternFill patternType=\"solid\"><fgColor theme=\"0\"/><bgColor indexed=\"64\"/></patternFill></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right/><top style=\"thin\"><color indexed=\"64\"/></top><bottom style=\"thin\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "General"
+    },
+    {
+      "font": "<font><name val=\"Times New Roman\"/><charset val=\"204\"/><family val=\"1\"/><color theme=\"1\"/><sz val=\"10\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left style=\"medium\"><color indexed=\"64\"/></left><right style=\"medium\"><color indexed=\"64\"/></right><top style=\"thin\"><color indexed=\"64\"/></top><bottom style=\"thin\"><color indexed=\"64\"/></bottom><diagonal/></border>",
+      "alignment": "<alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/>",
+      "number_format": "0"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><charset val=\"204\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"12\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom/><diagonal/></border>",
+      "alignment": "<alignment/>",
+      "number_format": "General"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><charset val=\"204\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"12\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom/><diagonal/></border>",
+      "alignment": "<alignment/>",
+      "number_format": "General"
+    },
+    {
+      "font": "<font><name val=\"Calibri\"/><charset val=\"204\"/><family val=\"2\"/><color theme=\"1\"/><sz val=\"12\"/><scheme val=\"minor\"/></font>",
+      "fill": "<fill><patternFill/></fill>",
+      "border": "<border><left/><right/><top/><bottom/><diagonal/></border>",
+      "alignment": "<alignment/>",
+      "number_format": "General"
+    }
+  ],
+  "widths": [
+    10.83203125,
+    10.83203125,
+    10.83203125,
+    41.0,
+    10.83203125,
+    10.83203125,
+    16.0,
+    10.83203125
+  ],
+  "supply_width": 22.5,
+  "order_width": 45.0,
+  "base_height": 16.0,
+  "header_height": 35.0
+}
