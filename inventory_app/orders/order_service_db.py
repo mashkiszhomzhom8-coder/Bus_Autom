@@ -15,20 +15,26 @@ def find_prod_info(conn, orders):
         total_summ = 0
 
         items = order['items']
+        if not items:
+            raise OrderDataError("Заказ не содержит товаров")
         for item in items:
-            name = item["prod_name"]
-            size = item["size"]
+            name = item.get("prod_name", "")
+            size = item.get("size", "")
             quantity = item["quantity"]
-            product = conn.execute(
-                """
-                SELECT id, price, active
-                FROM products
-                WHERE name = ? AND size = ?
-                ORDER BY active DESC
-                LIMIT 1
-                """,
-                (name, size)
-            ).fetchone()
+            if type(quantity) is not int or quantity <= 0:
+                raise OrderDataError("Количество товара должно быть целым положительным числом")
+            if item.get("product_id") is not None:
+                product = conn.execute(
+                    "SELECT id, price, active FROM products WHERE id = ?",
+                    (item["product_id"],)
+                ).fetchone()
+            else:
+                product = conn.execute(
+                    """
+                    SELECT id, price, active FROM products
+                    WHERE name = ? AND size = ? ORDER BY active DESC LIMIT 1
+                    """, (name, size)
+                ).fetchone()
 
             if product is None:
                 raise OrderDataError(f"Товар из заказа не найден: название={name!r}, размер={size!r}")
@@ -146,6 +152,8 @@ def process_orders(conn, orders):
     Returns:
         Кортеж из ID заказов и рассчитанных данных их позиций.
     """
+    if not orders:
+        raise OrderDataError("Нет заказов для проведения")
     season_id = get_active_season_id(conn)
     total_ord_info = find_prod_info(conn, orders)
     order_ids = fill_table_orders(conn, orders, total_ord_info, season_id)

@@ -1,10 +1,11 @@
-"""Local NiceGUI dashboard. No business mutations in iteration one."""
+"""Local NiceGUI inventory dashboard."""
 from pathlib import Path
 import base64
 import mimetypes
 import sqlite3
 
 from nicegui import ui
+from .forms import product_form, transaction_form
 from .queries import PROJECT_ROOT, read_database, season_list, inventory_snapshot, summary_grid
 
 PAGES = {
@@ -14,14 +15,59 @@ PAGES = {
 }
 
 CSS = """
-body { background:#f3f5f8; color:#203247; font-family:Inter,Arial,sans-serif; }
-.nicegui-content { padding: 24px 28px !important; }
-.q-drawer { background:#152a40 !important; color:white; }
-.q-drawer .q-btn { text-transform:none; }
-.q-table thead th { background:#edf2f7; font-weight:600; color:#4b6176; }
-.q-table tbody tr:hover { background:#f1f6fc; }
-.q-card { border:1px solid #e0e6ee; box-shadow:0 2px 6px #17314b08; border-radius:12px; }
-.negative-stock { color:#b42318; font-weight:700; background:#fff0ee; }
+body {
+    --surface:#fffdf6; --canvas:#e6e5e0; --sidebar:#f2f1eb; --ink:#292b29;
+    --muted:#777870; --line:#deded5; --hover:#f1eee1; --accent:#f4d66f;
+    --selected:#30322e; --selected-ink:#fffdf6; --danger:#a42e32; --danger-bg:#fbe9e5;
+    background:radial-gradient(ellipse at 98% 0%, #fff0b9 0%, transparent 52%), var(--canvas);
+    color:var(--ink); font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+    min-height:100vh; letter-spacing:-.015em;
+}
+body.body--dark {
+    --surface:#464843; --canvas:#373a38; --sidebar:#41433f; --ink:#f2f0e9;
+    --muted:#c0c0b6; --line:#62645c; --hover:#50534b; --accent:#e7ca70;
+    --selected:#e7ca70; --selected-ink:#30322e; --danger:#ffb7a9; --danger-bg:#634a46;
+    background:radial-gradient(ellipse at 98% 0%, #575548 0%, transparent 60%), var(--canvas);
+    color:var(--ink);
+}
+.q-layout,.q-page-container,.q-page {background:transparent!important;}
+.nicegui-content {padding:26px 30px!important; gap:20px;}
+.q-header {background:var(--sidebar)!important;color:var(--ink)!important;border-bottom:1px solid var(--line);min-height:74px;}
+.q-drawer {background:var(--sidebar)!important;color:var(--ink)!important;border-right:1px solid var(--line);}
+.q-drawer .q-btn {text-transform:none;color:var(--ink);}
+.brand-mark {background:var(--accent); color:#30322e; padding:9px; border-radius:15px;}
+.nav-button {border-radius:24px!important;padding:8px 14px!important;font-weight:500;}
+.nav-selected {background:var(--selected)!important;color:var(--selected-ink)!important;}
+.q-card {background:var(--surface)!important;color:var(--ink);border:1px solid var(--line);
+    box-shadow:0 6px 20px #20231c08!important;border-radius:26px!important;}
+.q-table__container {background:var(--surface)!important;color:var(--ink);box-shadow:none!important;border-radius:16px;}
+.q-table thead th {background:var(--hover);font-size:12px;font-weight:600;color:var(--muted);}
+.q-table tbody td {border-color:var(--line)!important;font-size:14px;}
+.q-table tbody tr:hover {background:var(--hover);}
+.q-field--outlined .q-field__control {border-radius:15px;}
+.q-field--outlined .q-field__control:before {border-color:var(--line);}
+.q-btn {letter-spacing:0;text-transform:none;}
+.muted {color:var(--muted)!important;}
+.page-title {font-size:34px;line-height:1.15;font-weight:500;letter-spacing:-.045em;}
+.eyebrow {color:var(--muted);font-size:13px;font-weight:500;}
+.action-button {background:var(--accent)!important;color:#30322e!important;border-radius:22px!important;padding:7px 17px!important;font-weight:600;}
+.mode-badge {border:1px solid var(--line)!important;background:var(--surface)!important;color:var(--muted)!important;border-radius:20px;padding:7px 12px;}
+.metric-icon {color:var(--ink);background:var(--hover);border-radius:50%;padding:9px;}
+.metric-value {font-size:34px;font-weight:500;letter-spacing:-.05em;line-height:1.15;}
+.metric-accent {background:var(--accent)!important;color:#30322e!important;}
+.metric-accent .muted {color:#56503d!important;}
+.metric-accent .metric-icon {background:#fff7d3;color:#30322e;}
+.form-card {width:min(480px,95vw);padding:24px!important;gap:14px;}
+.wide-form {width:min(700px,95vw)!important;max-width:95vw!important;}
+.form-title {font-size:24px;font-weight:500;letter-spacing:-.035em;}
+.form-error {color:var(--danger);white-space:pre-line;}
+.cart-list {max-height:34vh;overflow-y:auto;}
+.cart-row {background:var(--hover);border-radius:15px;padding:10px;}
+.negative-stock {color:var(--danger)!important;font-weight:700;background:var(--danger-bg)!important;}
+.summary-grid {--ag-background-color:var(--surface);--ag-foreground-color:var(--ink);
+    --ag-header-background-color:var(--hover);--ag-header-foreground-color:var(--muted);
+    --ag-border-color:var(--line);--ag-row-hover-color:var(--hover);}
+@media(max-width:900px){.nicegui-content{padding:16px!important;}.page-title{font-size:27px;}}
 """
 
 
@@ -71,10 +117,12 @@ def item_dialog(title, entries, fields):
     dialog.open()
 
 
-def register(db_path, demo=False):
+def register(db_path, demo=False, writable=False):
+    writable = writable or demo
     @ui.page('/')
     def index():
-        ui.colors(primary='#365b82', secondary='#5d7591', accent='#267e75', positive='#20845e', negative='#b42318')
+        ui.colors(primary='#a88630', secondary='#77796e', accent='#f4d66f', dark='#464843', dark_page='#373a38', positive='#59845d', negative='#b54a3c')
+        dark = ui.dark_mode(False)
         ui.add_css(CSS)
         state = {'page': 'Товары', 'season': None}
         try:
@@ -98,70 +146,90 @@ def register(db_path, demo=False):
 
         with ui.left_drawer(value=True, fixed=True).props('width=232').classes('p-4'):
             with ui.row().classes('items-center gap-3 mb-8'):
-                ui.icon('inventory_2', size='32px').classes('text-blue-200')
+                ui.icon('inventory_2', size='32px').classes('brand-mark')
                 with ui.column().classes('gap-0'):
                     ui.label('BusAutom').classes('text-xl font-bold')
-                    ui.label('Товарный учёт').classes('text-xs text-blue-200')
+                    ui.label('Товарный учёт').classes('text-xs muted')
 
             @ui.refreshable
             def nav():
                 with ui.column().classes('w-full gap-1'):
                     for name, icon in PAGES.items():
-                        btn = ui.button(name, icon=icon, on_click=lambda n=name: set_page(n)).props('no-caps align=left unelevated').classes('w-full justify-start rounded-lg py-2')
+                        btn = ui.button(name, icon=icon, on_click=lambda n=name: set_page(n)).props('no-caps align=left unelevated').classes('w-full justify-start nav-button').mark('nav-' + name.replace(' ', '-'))
                         if name == state['page']:
-                            btn.classes('bg-blue-9 text-white')
+                            btn.classes('nav-selected')
                         else:
-                            btn.props('flat color=white')
+                            btn.props('flat').classes('nav-button')
             nav()
             ui.space()
-            ui.label('BusAutom 2.0').classes('text-xs text-blue-200')
+            ui.label('BusAutom 2.0').classes('text-xs muted')
 
-        with ui.header().classes('bg-white text-slate-800 border-b items-center px-6 gap-4'):
+        with ui.header().classes('items-center px-6 gap-4'):
             ui.label('Управление складом').classes('font-semibold text-lg')
             ui.space()
             if labels:
-                ui.select(labels, value=state['season'], on_change=set_season).props('outlined dense options-dense').classes('w-80')
+                ui.select(labels, value=state['season'], on_change=set_season).mark('season-select').props('outlined dense options-dense').classes('w-80')
+            ui.switch('Тёмная тема', value=False, on_change=lambda e: dark.enable() if e.value else dark.disable()).mark('theme-switch').props('color=amber-7').classes('text-sm')
             ui.button(icon='refresh', on_click=lambda: content.refresh()).props('flat round').tooltip('Обновить данные')
 
         @ui.refreshable
         def content():
             with ui.row().classes('w-full items-center justify-between mb-1'):
-                ui.label(state['page']).classes('text-3xl font-semibold')
-                ui.badge('Демонстрационные данные' if demo else 'Только просмотр').props('outline color=primary')
+                with ui.column().classes('gap-1'):
+                    ui.label('BusAutom / Управление складом').classes('eyebrow')
+                    ui.label(state['page']).classes('page-title')
+                ui.badge('Демонстрационные данные' if demo else ('Редактирование' if writable else 'Только просмотр')).classes('mode-badge')
             if error or state['season'] is None:
                 with ui.card().classes('w-full p-5'):
                     ui.label('Данные недоступны').classes('text-xl font-semibold')
                     ui.label(error or 'В базе данных нет сезонов.')
-                    ui.label('Укажите существующий файл через --db или запустите python app.py --demo.').classes('text-sm text-slate-500')
+                    ui.label('Укажите существующий файл через --db или запустите python app.py --demo.').classes('text-sm muted')
                 return
             try:
                 with read_database(db_path) as conn:
                     data = inventory_snapshot(conn, state['season'])
             except (sqlite3.Error, OSError, ValueError) as exc:
-                ui.label(f'Не удалось прочитать данные: {exc}').classes('text-red-700')
+                ui.label(f'Не удалось прочитать данные: {exc}').classes('form-error')
                 return
             active = data['season']['status']=='active'
             if not active:
-                ui.label('Архив: остатки рассчитаны по данным сезона; названия, цены каталога и статусы товаров — текущие.').classes('text-sm text-amber-800')
+                ui.label('Архив: остатки рассчитаны по данным сезона; названия, цены каталога и статусы товаров — текущие.').classes('text-sm muted')
             page = state['page']
             products = data['products']
             orders = data['orders']
             valid_orders = [o for o in orders if o['active']]
+            def actions(names):
+                with ui.row().classes('w-full justify-end items-center gap-2'):
+                    for name in names:
+                        def open_form(kind=name):
+                            if kind == 'Товары':
+                                product_form(db_path, state['season'], content.refresh)
+                            else:
+                                transaction_form(db_path, state['season'], products, content.refresh,
+                                                 sale=kind == 'Заказы', start_date=data['season']['start_date'])
+                        label = {'Товары':'Добавить товар', 'Заказы':'Новый заказ', 'Поставки':'Добавить поставку'}[name]
+                        button = ui.button(label, icon='add', on_click=open_form).props('unelevated no-caps').classes('action-button').mark('create-' + name)
+                        button.set_enabled(writable and active)
+                        if not writable or not active:
+                            button.tooltip('Доступно в активном сезоне при запуске с --write или --demo')
             if page == 'Главная':
-                with ui.grid(columns=4).classes('w-full gap-4'):
+                actions(['Товары','Поставки','Заказы'])
+                with ui.grid().classes('w-full gap-4 grid-cols-2 xl:grid-cols-4'):
                     for label, value, icon in [
                         ('Товарных позиций',len(products),'inventory_2'),
                         ('Проведённых заказов',len(valid_orders),'shopping_cart'),
                         ('Сумма заказов',fmt_money(sum(o['total_sum'] for o in valid_orders)),'payments'),
                         ('Отрицательное наличие',sum(p['stock'] is not None and p['stock'] < 0 for p in products),'warning_amber')]:
-                        with ui.card().classes('p-5 gap-2'):
-                            ui.icon(icon,size='28px').classes('text-blue-8')
-                            ui.label(label).classes('text-sm text-slate-500')
-                            ui.label(str(value)).classes('text-2xl font-semibold')
+                        with ui.card().classes('p-5 gap-3' + (' metric-accent' if label == 'Сумма заказов' else '')):
+                            with ui.row().classes('w-full items-center justify-between'):
+                                ui.label(label).classes('text-sm muted')
+                                ui.icon(icon,size='20px').classes('metric-icon')
+                            ui.label(str(value)).classes('metric-value')
                 with ui.card().classes('w-full p-4'):
                     ui.label('Последние заказы').classes('text-lg font-semibold')
                     order_table(data, orders[-10:][::-1])
             elif page == 'Товары':
+                actions(['Товары'])
                 status = ui.select(['Все','Активные','Неактивные'], value='Все', label='Статус').props('outlined dense').classes('w-48')
                 with ui.card().classes('w-full p-4'):
                     records = [dict(p, photo=photo_data(p['photo_path'])) for p in products]
@@ -174,19 +242,19 @@ def register(db_path, demo=False):
                             for label, value in [('Цена',fmt_money(p['price'])),('Стартовый остаток',p['opening_stock']),
                                                  ('Поступило',p['supplied']),('Продано',p['sold']),('Корректировка',p['adjustment']),('Наличие',p['stock'])]:
                                 with ui.row().classes('w-full justify-between'):
-                                    ui.label(label).classes('text-slate-500')
+                                    ui.label(label).classes('muted')
                                     ui.label(str(value) if value is not None else '—').classes('font-semibold')
                             ui.button('Закрыть', on_click=dialog.close).props('flat').classes('self-end')
                         dialog.open()
                     table = grid_table(records,[('photo','Фото'),('id','ID'),('name','Наименование'),('size','Размер'),('price','Цена, ₽'),('stock','Наличие'),('status','Статус')],detail=product_detail)
                     table.add_slot('body-cell-photo','''<q-td :props="props"><q-img v-if="props.row.photo" :src="props.row.photo" fit="contain" style="width:48px;height:48px" /><q-icon v-else name="image_not_supported" size="24px" color="grey-5" /></q-td>''')
-                    table.add_slot('body-cell-stock','''<q-td :props="props"><span :class="props.value < 0 ? 'text-red-8 text-weight-bold' : 'text-weight-medium'">{{ props.value ?? '—' }}</span></q-td>''')
+                    table.add_slot('body-cell-stock','''<q-td :props="props"><span :class="props.value < 0 ? 'negative-stock' : 'text-weight-medium'">{{ props.value ?? '—' }}</span></q-td>''')
                     def filter_status(e):
                         table.rows = [p for p in records if e.value=='Все' or bool(p['active'])==(e.value=='Активные')]
                         table.selected = []
                         table.update()
                     status.on_value_change(filter_status)
-                    ui.label('Выберите строку, чтобы открыть карточку товара. Фото появятся после их переноса из Excel.').classes('text-xs text-slate-500')
+                    ui.label('Выберите строку, чтобы открыть карточку товара. Фото появятся после их переноса из Excel.').classes('text-xs muted')
             elif page == 'Сводный учёт':
                 with ui.card().classes('w-full p-4 gap-3'):
                     cols, records = summary_grid(data)
@@ -194,16 +262,18 @@ def register(db_path, demo=False):
                     for record in records:
                         image = photo_data(record['photo_path'])
                         record['photo_html'] = f'<img src="{image}" alt="Фото" style="height:40px;width:40px;object-fit:contain">' if image else '—'
-                    ui.label('Учёт товаров и операций за выбранный сезон').classes('text-sm text-slate-600')
+                    ui.label('Учёт товаров и операций за выбранный сезон').classes('text-sm muted')
                     search = ui.input(placeholder='Поиск по сводному учёту').props('outlined dense clearable').classes('w-full max-w-sm')
                     ag = ui.aggrid({'columnDefs':cols,'rowData':records,'defaultColDef':{'sortable':True,'resizable':True,'filter':True,'editable':False},
-                                    'animateRows':False,'rowHeight':48}, html_columns=[0]).classes('w-full h-[560px]')
+                                    'animateRows':False,'rowHeight':48}, html_columns=[0]).classes('w-full h-[560px] summary-grid')
                     search.on_value_change(lambda e: ag.run_grid_method('setGridOption','quickFilterText',e.value or ''))
-                    ui.label('Заказы показаны только проведённые. Прокрутите вправо для просмотра всех операций.').classes('text-xs text-slate-500')
+                    ui.label('Заказы показаны только проведённые. Прокрутите вправо для просмотра всех операций.').classes('text-xs muted')
             elif page == 'Заказы':
+                actions(['Заказы'])
                 with ui.card().classes('w-full p-4'):
                     order_table(data, orders[::-1])
             elif page == 'Поставки':
+                actions(['Поставки'])
                 def supply_detail(row):
                     items = [dict(i,line_id=n) for n,i in enumerate(data['supply_items']) if i['supply_batch_id']==row['id']]
                     item_dialog(f"Поставка №{row['id']}", items,[('name','Товар'),('size','Размер'),('quantity','Количество'),('price_at_moment','Цена, ₽')])
@@ -223,16 +293,16 @@ def register(db_path, demo=False):
             elif page == 'Отчёты':
                 with ui.card().classes('w-full p-4'):
                     ui.label('Журнал движений товара').classes('text-lg font-semibold')
-                    ui.label('Исторический журнал отображается без исправления данных. Выгрузка в Excel — следующий этап.').classes('text-sm text-slate-500')
+                    ui.label('Исторический журнал отображается без исправления данных. Выгрузка в Excel — следующий этап.').classes('text-sm muted')
                     grid_table(data['movements'],[('id','ID'),('date','Дата'),('name','Товар'),('size','Размер'),('type','Операция'),('quantity','Количество'),('source_id','Источник')])
             else:
                 with ui.card().classes('w-full p-5 gap-4'):
                     ui.label('Хранилище').classes('text-xl font-semibold')
                     ui.label(str(Path(db_path).resolve())).classes('break-all text-sm')
-                    ui.label('Подключение: SQLite, только чтение')
+                    ui.label('Подключение: SQLite, ' + ('чтение и запись' if writable else 'только чтение'))
                     ui.separator()
                     ui.label('Резервное копирование и интеграция Telegram').classes('font-medium')
-                    ui.label('Будут подключены после согласования интерфейса.').classes('text-sm text-slate-500')
+                    ui.label('Будут подключены после согласования интерфейса.').classes('text-sm muted')
 
         content()
 

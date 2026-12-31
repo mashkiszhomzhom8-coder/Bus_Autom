@@ -1,4 +1,4 @@
-"""Launch BusAutom locally. No write access to the selected inventory database."""
+"""Launch BusAutom locally. Write access requires explicit opt-in."""
 import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,9 +6,10 @@ from inventory_app.core.database import DEFAULT_DB_PATH
 
 
 def main():
-    parser = argparse.ArgumentParser(description='BusAutom NiceGUI — просмотр данных')
+    parser = argparse.ArgumentParser(description='BusAutom NiceGUI — учёт товаров')
     parser.add_argument('--db', type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument('--demo', action='store_true', help='Временная база с демонстрационными данными')
+    parser.add_argument('--write', action='store_true', help='Разрешить запись в выбранную базу')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
@@ -21,7 +22,7 @@ def main():
             temp = TemporaryDirectory(prefix='busautom-demo-')
             args.db = Path(temp.name) / 'demo.db'
             create_demo(args.db)
-        register(args.db, demo=args.demo)
+        register(args.db, demo=args.demo, writable=args.write)
         ui.run(host='127.0.0.1', port=args.port, title='BusAutom', reload=False, show=not args.no_browser)
     finally:
         if temp is not None:
