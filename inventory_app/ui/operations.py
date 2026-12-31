@@ -1,5 +1,6 @@
 """Transactional entry points for the local UI; no Excel access."""
 from contextlib import contextmanager
+from .photos import UNCHANGED, change_photo
 from datetime import date
 from pathlib import Path
 import sqlite3
@@ -71,7 +72,7 @@ def operation_date(conn, season_id, raw):
     return parsed.isoformat()
 
 
-def add_product(path, season_id, name, size, price):
+def add_product(path, season_id, name, size, price, photo=UNCHANGED):
     name = checked_text(name, 'Название')
     size = checked_text(size, 'Размер', required=False)
     price = integer(price, 'Цена', minimum=0)
@@ -80,7 +81,9 @@ def add_product(path, season_id, name, size, price):
         validate_new_products(conn, groups)
         insert_products_into_db(conn, groups)
         initialize_new_products_in_current_season(conn, groups)
-        return groups[0]['new_ids'][0]
+        pid = groups[0]['new_ids'][0]
+        change_photo(conn, path, pid, photo)
+        return pid
 
 
 def validate_items(conn, lines, *, sale):

@@ -20,3 +20,10 @@ logs/
 .idea/
 .vscode/
 .DS_Store
+
+# Private catalog and image data
+*.db
+*.db-wal
+*.db-shm
+assets/products/
+real_catalog/

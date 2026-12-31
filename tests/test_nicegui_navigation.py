@@ -133,7 +133,7 @@ async def test_edit_cancel_restore_ui(tmp_path, monkeypatch):
         user.find(marker='confirm-status').click()
         await user.should_not_see(marker='confirm-status')
         await open_record(1)
-        await user.should_not_see(marker='edit-record')
+        await user.should_see(marker='edit-record')
         user.find(marker='toggle-record').click()
         await user.should_see(marker='confirm-status')
         user.find(marker='confirm-status').click()

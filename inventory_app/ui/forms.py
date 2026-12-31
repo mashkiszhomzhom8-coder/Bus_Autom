@@ -1,6 +1,8 @@
 """Forms for adding inventory products, supplies and manually entered orders."""
 from datetime import date
 import logging
+import base64
+from .photos import UNCHANGED, normalize_photo, photo_data
 from nicegui import ui
 from .operations import add_product, add_supply, add_order, integer
 from .record_changes import edit_product, edit_order, edit_supply
@@ -10,12 +12,38 @@ logger = logging.getLogger(__name__)
 
 def product_form(db_path, season_id, refresh, record=None):
     done = False
+    photo = UNCHANGED
     with ui.dialog() as dialog, ui.card().classes('form-card'):
         ui.label('Редактирование товара' if record else 'Новый товар').classes('form-title')
         ui.label('Наличие и исторические цены заказов не изменяются.' if record else 'Новая позиция начнёт сезон с нулевым остатком. Наличие увеличивается через поставку.').classes('muted text-sm')
         name = ui.input('Название товара', value=record['name'] if record else '').mark('product-name').props('outlined autofocus').classes('w-full')
         size = ui.input('Размер (необязательно)', value=record['size'] or '' if record else '').mark('product-size').props('outlined').classes('w-full')
         price = ui.number('Цена, ₽', min=0, step=1, value=record['price'] if record else None, format='%.0f').mark('product-price').props('outlined').classes('w-full')
+        initial = photo_data(db_path, record.get('photo_path')) if record else None
+        preview = ui.image(initial or '').classes('w-32 h-32 self-center').props('fit=contain')
+        preview.set_visibility(bool(initial))
+
+        async def upload_photo(e):
+            nonlocal photo
+            try:
+                photo = normalize_photo(await e.file.read())
+                preview.set_source('data:image/jpeg;base64,' + base64.b64encode(photo).decode())
+                preview.set_visibility(True)
+                error.set_text('')
+            except ValueError as exc:
+                error.set_text(str(exc))
+            finally:
+                uploader.reset()
+
+        def remove_photo():
+            nonlocal photo
+            photo = None
+            preview.set_visibility(False)
+
+        with ui.row().classes('w-full items-center'):
+            uploader = ui.upload(label='Загрузить фотографию', on_upload=upload_photo, auto_upload=True,
+                                 max_file_size=25_000_000).props('accept=image/jpeg,image/png,image/webp').classes('w-full')
+            ui.button('Убрать фото', on_click=remove_photo).props('flat')
         error = ui.label('').classes('form-error')
 
         def save():
@@ -27,9 +55,9 @@ def product_form(db_path, season_id, refresh, record=None):
             try:
                 if record:
                     pid = record['id']
-                    edit_product(db_path, season_id, pid, name.value, size.value, price.value)
+                    edit_product(db_path, season_id, pid, name.value, size.value, price.value, photo)
                 else:
-                    pid = add_product(db_path, season_id, name.value, size.value, price.value)
+                    pid = add_product(db_path, season_id, name.value, size.value, price.value, photo)
             except Exception as exc:
                 logger.warning('Не удалось добавить товар: %s', exc)
                 error.set_text(str(exc))

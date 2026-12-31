@@ -1,5 +1,6 @@
 """Reversible changes to the active season, without Excel or xlwings."""
 from datetime import date
+from .photos import UNCHANGED, change_photo
 
 from inventory_app.manual_changes.products_service import update_product_attributes
 from inventory_app.manual_changes.supply_service import (
@@ -34,15 +35,16 @@ def check_product_key(conn, product_id, name, size):
         raise ValueError('Активный товар с таким названием и размером уже существует')
 
 
-def edit_product(path, season_id, product_id, name, size, price):
+def edit_product(path, season_id, product_id, name, size, price, photo=UNCHANGED):
     name = checked_text(name, 'Название')
     size = checked_text(size, 'Размер', required=False)
     price = integer(price, 'Цена', minimum=0)
     with write_transaction(path, season_id) as conn:
         row = require_row(conn, 'products', product_id)
-        require_active(row)
+        # An inactive item may be prepared (price/photo) before restoring it.
         check_product_key(conn, product_id, name, size)
         update_product_attributes(conn, [{'id': product_id, 'name': name, 'size': size, 'price': price}])
+        change_photo(conn, path, product_id, photo)
 
 
 def set_product_active(path, season_id, product_id, active):

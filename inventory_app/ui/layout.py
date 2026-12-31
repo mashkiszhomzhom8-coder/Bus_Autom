@@ -1,13 +1,14 @@
 """Local NiceGUI inventory dashboard."""
 from pathlib import Path
-import base64
-import mimetypes
 import sqlite3
 
-from nicegui import ui
+from nicegui import ui, app
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
 from .forms import product_form, transaction_form, confirm_status
 from .record_changes import set_product_active, set_order_active, set_supply_active
 from .excel_export import export_season
+from .photos import photo_data, photo_url, resolve_photo
 from .queries import PROJECT_ROOT, read_database, season_list, inventory_snapshot, summary_grid
 
 PAGES = {
@@ -77,27 +78,6 @@ def fmt_money(value):
     return f'{value:,.0f}'.replace(',', ' ') + ' ₽'
 
 
-def photo_data(path):
-    if not path:
-        return None
-    root = (PROJECT_ROOT / 'assets' / 'products').resolve()
-    # Existing paths may be relative to the project or the photo directory.
-    candidate = (PROJECT_ROOT / path).resolve()
-    if not candidate.is_relative_to(root):
-        candidate = (root / path).resolve()
-    if not candidate.is_relative_to(root) or not candidate.is_file():
-        return None
-    mime = mimetypes.guess_type(candidate)[0]
-    if mime not in ('image/png', 'image/jpeg', 'image/webp', 'image/gif'):
-        return None
-    try:
-        if candidate.stat().st_size > 5_000_000:
-            return None
-        return f'data:{mime};base64,' + base64.b64encode(candidate.read_bytes()).decode()
-    except OSError:
-        return None
-
-
 def grid_table(records, fields, *, row_key='id', detail=None):
     columns = [{'name': field, 'label': label, 'field': field, 'sortable': True,
                 'align': 'left'} for field, label in fields]
@@ -132,6 +112,15 @@ def item_dialog(title, entries, fields, actions=None):
 
 def register(db_path, demo=False, writable=False):
     writable = writable or demo
+
+    @app.get('/product-photos/{name:path}')
+    def product_photo(name: str):
+        result = resolve_photo(db_path, name)
+        if result is None:
+            raise HTTPException(status_code=404)
+        path, mime = result
+        return FileResponse(path, media_type=mime)
+
     @ui.page('/')
     def index():
         ui.colors(primary='#a88630', secondary='#77796e', accent='#f4d66f', dark='#464843', dark_page='#373a38', positive='#59845d', negative='#b54a3c')
@@ -237,7 +226,7 @@ def register(db_path, demo=False, writable=False):
                                    messages[kind],
                                    lambda: action(db_path, season_id, record['id'], restoring), content.refresh)
                 with ui.row().classes('w-full justify-end gap-2'):
-                    if is_active:
+                    if is_active or kind == 'товар':
                         ui.button('Редактировать', icon='edit', on_click=edit).mark('edit-record').props('flat')
                     ui.button('Удалить' if is_active else 'Восстановить', icon='delete_outline' if is_active else 'restore',
                               on_click=change_status).mark('toggle-record').props('outline no-caps')
@@ -275,7 +264,7 @@ def register(db_path, demo=False, writable=False):
                 actions(['Товары'])
                 status = ui.select(['Все','Активные','Неактивные'], value='Все', label='Статус').props('outlined dense').classes('w-48')
                 with ui.card().classes('w-full p-4'):
-                    records = [dict(p, photo=photo_data(p['photo_path'])) for p in products]
+                    records = [dict(p, photo=photo_url(db_path, p['photo_path'])) for p in products]
                     def product_detail(p):
                         with ui.dialog() as dialog, ui.card().classes('w-96'):
                             if p.get('photo'):
@@ -298,12 +287,12 @@ def register(db_path, demo=False, writable=False):
                         table.selected = []
                         table.update()
                     status.on_value_change(filter_status)
-                    ui.label('Отметьте строку, чтобы открыть карточку товара и действия. Фото появятся после их переноса из Excel.').classes('text-xs muted')
+                    ui.label('Отметьте строку, чтобы открыть карточку товара и действия. Фото можно загрузить или заменить в карточке товара.').classes('text-xs muted')
             elif page == 'Сводный учёт':
                 with ui.card().classes('w-full p-4 gap-3'):
                     def download():
                         try:
-                            result = export_season(db_path, season_id, photo_data)
+                            result = export_season(db_path, season_id, lambda path: photo_data(db_path, path))
                             ui.download(result, filename=f'BusAutom_season_{season_id}.xlsx')
                         except Exception as exc:
                             ui.notify(f'Ошибка выгрузки: {exc}', type='negative')
@@ -312,7 +301,7 @@ def register(db_path, demo=False, writable=False):
                     cols, records = summary_grid(data)
                     cols.insert(0, {'field':'photo_html','headerName':'Фото','pinned':'left','width':74,'sortable':False,'filter':False})
                     for record in records:
-                        image = photo_data(record['photo_path'])
+                        image = photo_url(db_path, record['photo_path'])
                         record['photo_html'] = f'<img src="{image}" alt="Фото" style="height:40px;width:40px;object-fit:contain">' if image else '—'
                     ui.label('Учёт товаров и операций за выбранный сезон').classes('text-sm muted')
                     search = ui.input(placeholder='Поиск по сводному учёту').props('outlined dense clearable').classes('w-full max-w-sm')
