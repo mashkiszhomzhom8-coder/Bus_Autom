@@ -5,8 +5,8 @@
 ## Интерфейс NiceGUI
 
 Новый локальный интерфейс использует SQLite напрямую, без синхронизации с Excel.
-Для безопасной проверки: `python3 app.py --demo --write`.
-Текущие этапы: [каталог, Excel и инвентаризация](docs/nicegui-iteration-5.md), [закрытие сезона и архив](docs/nicegui-iteration-6.md).
+Рабочий запуск: `python3 app.py --write` (автоматическое подключение или ранее выбранный файл). Для безопасной проверки: `python3 app.py --demo --write`.
+Текущие этапы: [каталог, Excel и инвентаризация](docs/nicegui-iteration-5.md), [закрытие сезона и архив](docs/nicegui-iteration-6.md), [автоматическое обновление и рабочая база](docs/nicegui-iteration-7.md).
 
 ## Что уже реализовано
 

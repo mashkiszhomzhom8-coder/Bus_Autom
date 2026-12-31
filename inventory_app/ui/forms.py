@@ -69,7 +69,7 @@ def product_form(db_path, season_id, refresh, record=None):
             ui.notify(f'Товар №{pid} сохранён', type='positive')
 
         with ui.row().classes('w-full justify-end gap-3'):
-            ui.button('Отмена', on_click=dialog.close).props('flat no-caps')
+            ui.button('Отмена', on_click=dialog.close).mark('cancel-product').props('flat no-caps')
             button = ui.button('Сохранить товар', on_click=save).mark('save-operation').props('unelevated no-caps').classes('action-button')
     dialog.open()
 

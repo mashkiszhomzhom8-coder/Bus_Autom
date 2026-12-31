@@ -27,3 +27,7 @@ logs/
 *.db-shm
 assets/products/
 real_catalog/
+
+# Local database selection
+.busautom-local.json
+.busautom-local.tmp

@@ -3,7 +3,9 @@ from pathlib import Path
 from datetime import date
 import sqlite3
 
-from nicegui import ui, app, run
+from nicegui import ui, app, run, context
+from nicegui.elements.dialog import Dialog
+from .live_sync import DatabaseWatcher
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from .forms import product_form, transaction_form, confirm_status
@@ -84,14 +86,16 @@ def fmt_money(value):
     return f'{value:,.0f}'.replace(',', ' ') + ' ₽'
 
 
-def grid_table(records, fields, *, row_key='id', detail=None, pagination=15):
+def grid_table(records, fields, *, row_key='id', detail=None, pagination=15, search_state=None, search_key=None):
     columns = [{'name': field, 'label': label, 'field': field, 'sortable': True,
                 'align': 'left'} for field, label in fields]
     with ui.column().classes('w-full gap-2'):
-        search = ui.input(placeholder='Поиск по таблице').props('outlined dense clearable').classes('w-full max-w-sm')
+        search = ui.input(placeholder='Поиск по таблице', value=search_state.get(search_key, '') if search_state is not None else '').props('outlined dense clearable').classes('w-full max-w-sm')
         table = ui.table(columns=columns, rows=records, row_key=row_key, pagination=pagination,
                          selection='single' if detail else None).classes('w-full')
         search.bind_value_to(table, 'filter')
+        if search_state is not None:
+            search.on_value_change(lambda e: search_state.__setitem__(search_key, e.value or ''))
         if detail:
             def selected(e):
                 if not e.selection:
@@ -132,7 +136,15 @@ def register(db_path, demo=False, writable=False):
         ui.colors(primary='#a88630', secondary='#77796e', accent='#f4d66f', dark='#464843', dark_page='#373a38', positive='#59845d', negative='#b54a3c')
         dark = ui.dark_mode(False)
         ui.add_css(CSS)
-        state = {'page': 'Товары', 'season': None}
+        state = {'page': 'Товары', 'season': None, 'catalog_status': 'Все', 'catalog_page_size': 0, 'searches': {}}
+        client = context.client
+        watcher = DatabaseWatcher(db_path)
+        client.on_delete(watcher.close)
+        try:
+            seen_version = watcher.version()
+        except (OSError, sqlite3.Error):
+            seen_version = None
+        view_loaded = False
         try:
             with read_database(db_path) as conn:
                 seasons = season_list(conn)
@@ -153,9 +165,14 @@ def register(db_path, demo=False, writable=False):
                 state['season'] = e.value
                 content.refresh()
 
-        def refresh_seasons(selected=None):
+        def refresh_seasons(selected=None, *, follow_active=False):
+            nonlocal error
+            was_active = any(row['id'] == state['season'] and row['status'] == 'active' for row in seasons)
             with read_database(db_path) as conn:
                 seasons[:] = season_list(conn)
+            error = None
+            if follow_active and was_active:
+                selected = next((row['id'] for row in seasons if row['status'] == 'active'), None)
             labels.clear()
             labels.update({s['id']: f"Сезон №{s['id']} • {s['start_date']} — {s['end_date'] or 'сейчас'}"
                            + (' · активный' if s['status']=='active' else ' · архив') for s in seasons})
@@ -196,16 +213,20 @@ def register(db_path, demo=False, writable=False):
             ui.space()
             season_select = ui.select(labels, value=state['season'], on_change=set_season).mark('season-select').props('outlined dense options-dense').classes('w-80')
             ui.switch('Тёмная тема', value=False, on_change=lambda e: dark.enable() if e.value else dark.disable()).mark('theme-switch').props('color=amber-7').classes('text-sm')
+            sync_status = ui.label('Автообновление').classes('text-xs muted').mark('sync-status')
             ui.button(icon='refresh', on_click=refresh_page).props('flat round').tooltip('Обновить данные')
 
         @ui.refreshable
         def content():
+            nonlocal view_loaded
+            view_loaded = False
             with ui.row().classes('w-full items-center justify-between mb-1'):
                 with ui.column().classes('gap-1'):
                     ui.label('BusAutom / Управление складом').classes('eyebrow')
                     ui.label(state['page']).classes('page-title')
                 ui.badge('Демонстрационные данные' if demo else ('Редактирование' if writable else 'Только просмотр')).classes('mode-badge')
             if error or state['season'] is None:
+                view_loaded = error is None
                 with ui.card().classes('w-full p-5'):
                     ui.label('Данные недоступны').classes('text-xl font-semibold')
                     ui.label(error or 'В базе данных нет сезонов.')
@@ -217,6 +238,7 @@ def register(db_path, demo=False, writable=False):
             except (sqlite3.Error, OSError, ValueError) as exc:
                 ui.label(f'Не удалось прочитать данные: {exc}').classes('form-error')
                 return
+            view_loaded = True
             active = data['season']['status']=='active'
             if not active:
                 ui.label('Архив: зафиксированы данные на момент закрытия.' if data['archive_mode']=='snapshot' else
@@ -284,13 +306,13 @@ def register(db_path, demo=False, writable=False):
                             ui.label(str(value)).classes('metric-value')
                 with ui.card().classes('w-full p-4'):
                     ui.label('Последние заказы').classes('text-lg font-semibold')
-                    order_table(data, orders[-10:][::-1], record_actions)
+                    order_table(data, orders[-10:][::-1], record_actions, search_state=state['searches'], search_key=page)
             elif page == 'Товары':
                 actions(['Товары'])
                 with ui.row().classes('w-full items-center gap-4'):
-                    status = ui.select(['Все','Активные','Неактивные'], value='Все', label='Статус').props('outlined dense').classes('w-48')
+                    status = ui.select(['Все','Активные','Неактивные'], value=state['catalog_status'], label='Статус').props('outlined dense').classes('w-48')
                     count = ui.label(f'В каталоге: {len(products)} из {len(products)} позиций').mark('catalog-count').classes('muted')
-                    page_size = ui.select({0:'Все (прокрутка)',25:'25 строк',50:'50 строк',100:'100 строк'}, value=0, label='Показывать').props('outlined dense').classes('w-48')
+                    page_size = ui.select({0:'Все (прокрутка)',25:'25 строк',50:'50 строк',100:'100 строк'}, value=state['catalog_page_size'], label='Показывать').props('outlined dense').classes('w-48')
                 with ui.card().classes('w-full p-4'):
                     records = [dict(p, photo=photo_url(db_path, p['photo_path'])) for p in products]
                     def product_detail(p):
@@ -307,20 +329,23 @@ def register(db_path, demo=False, writable=False):
                             record_actions(dialog, 'товар', p)
                             ui.button('Закрыть', on_click=dialog.close).props('flat').classes('self-end')
                         dialog.open()
-                    table = grid_table(records,[('photo','Фото'),('id','ID'),('name','Наименование'),('size','Размер'),('price','Цена, ₽'),('stock','Наличие'),('status','Статус')],detail=product_detail,pagination=0).classes('catalog-table').mark('catalog-table')
+                    table = grid_table(records,[('photo','Фото'),('id','ID'),('name','Наименование'),('size','Размер'),('price','Цена, ₽'),('stock','Наличие'),('status','Статус')],detail=product_detail,pagination=state['catalog_page_size'],search_state=state['searches'],search_key=page).classes('catalog-table').mark('catalog-table')
                     table.props('virtual-scroll :rows-per-page-options="[0,25,50,100]"')
                     def set_page_size(e):
+                        state['catalog_page_size'] = e.value
                         table.pagination = {'page':1,'rowsPerPage':e.value}
                         table.update()
                     page_size.on_value_change(set_page_size)
                     table.add_slot('body-cell-photo','''<q-td :props="props"><q-img v-if="props.row.photo" :src="props.row.photo" fit="contain" style="width:48px;height:48px" /><q-icon v-else name="image_not_supported" size="24px" color="grey-5" /></q-td>''')
                     table.add_slot('body-cell-stock','''<q-td :props="props"><span :class="props.value < 0 ? 'negative-stock' : 'text-weight-medium'">{{ props.value ?? '—' }}</span></q-td>''')
-                    def filter_status(e):
-                        table.rows = [p for p in records if e.value=='Все' or bool(p['active'])==(e.value=='Активные')]
+                    def filter_status(value):
+                        state['catalog_status'] = value
+                        table.rows = [p for p in records if value=='Все' or bool(p['active'])==(value=='Активные')]
                         table.selected = []
                         count.set_text(f'В каталоге: {len(table.rows)} из {len(records)} позиций')
                         table.update()
-                    status.on_value_change(filter_status)
+                    status.on_value_change(lambda e: filter_status(e.value))
+                    filter_status(state['catalog_status'])
                     ui.label('Отметьте строку, чтобы открыть карточку товара и действия. Фото можно загрузить или заменить в карточке товара.').classes('text-xs muted')
             elif page == 'Сводный учёт':
                 with ui.card().classes('w-full p-4 gap-3'):
@@ -337,16 +362,19 @@ def register(db_path, demo=False, writable=False):
                         image = photo_url(db_path, record['photo_path'])
                         record['photo_html'] = f'<img src="{image}" alt="Фото" style="height:40px;width:40px;object-fit:contain">' if image else '—'
                     ui.label('Учёт товаров и операций за выбранный сезон').classes('text-sm muted')
-                    search = ui.input(placeholder='Поиск по сводному учёту').props('outlined dense clearable').classes('w-full max-w-sm')
+                    search = ui.input(placeholder='Поиск по сводному учёту', value=state['searches'].get(page, '')).props('outlined dense clearable').classes('w-full max-w-sm')
                     ag = ui.aggrid({'columnDefs':cols,'rowData':records,'defaultColDef':{'sortable':True,'resizable':True,'filter':True,'editable':False},
-                                    'animateRows':False,'rowHeight':48}, html_columns=[0]).classes('w-full h-[560px] summary-grid')
-                    search.on_value_change(lambda e: ag.run_grid_method('setGridOption','quickFilterText',e.value or ''))
+                                    'animateRows':False,'rowHeight':48,'quickFilterText':state['searches'].get(page, '')}, html_columns=[0]).classes('w-full h-[560px] summary-grid')
+                    def set_summary_search(e):
+                        state['searches'][page] = e.value or ''
+                        return ag.run_grid_method('setGridOption','quickFilterText',e.value or '')
+                    search.on_value_change(set_summary_search)
                     ui.label('Заказы и поставки показаны только проведённые. Прокрутите вправо для просмотра всех операций.').classes('text-xs muted')
             elif page == 'Заказы':
                 actions(['Заказы'])
                 ui.label('Отметьте строку заказа, чтобы открыть его карточку и действия.').classes('muted text-sm')
                 with ui.card().classes('w-full p-4'):
-                    order_table(data, orders[::-1], record_actions)
+                    order_table(data, orders[::-1], record_actions, search_state=state['searches'], search_key=page)
             elif page == 'Поставки':
                 actions(['Поставки'])
                 ui.label('Отметьте строку поставки, чтобы открыть её карточку и действия.').classes('muted text-sm')
@@ -355,7 +383,7 @@ def register(db_path, demo=False, writable=False):
                     item_dialog(f"Поставка №{row['id']}", items,[('name','Товар'),('size','Размер'),('quantity','Количество'),('price_at_moment','Цена, ₽')], actions=lambda d: record_actions(d,'поставка',row,items))
                 records = [dict(s,status='Проведена' if s['active'] else 'Отменена',quantity=sum(i['quantity'] for i in data['supply_items'] if i['supply_batch_id']==s['id'])) for s in data['supplies']]
                 with ui.card().classes('w-full p-4'):
-                    grid_table(records,[('id','Номер'),('date','Дата'),('quantity','Единиц товара'),('status','Статус')],detail=supply_detail)
+                    grid_table(records,[('id','Номер'),('date','Дата'),('quantity','Единиц товара'),('status','Статус')],detail=supply_detail,search_state=state['searches'],search_key=page)
             elif page == 'Инвентаризация':
                 with ui.row().classes('w-full justify-between items-center'):
                     ui.label('Физический пересчёт наличия и история проверок').classes('muted')
@@ -379,7 +407,7 @@ def register(db_path, demo=False, writable=False):
                 with ui.card().classes('w-full p-4'):
                     ui.label('История проверок').classes('text-lg font-medium')
                     grid_table(list(checks.values()), [('id','Проверка'),('date','Дата'),('kind','Тип'),
-                               ('count','Проверено'),('adjusted','Расхождений'),('plus','Излишек'),('minus','Недостача')], detail=check_detail)
+                               ('count','Проверено'),('adjusted','Расхождений'),('plus','Излишек'),('minus','Недостача')], detail=check_detail,search_state=state['searches'],search_key=page)
             elif page == 'Сезоны':
                 def confirm_close():
                     try:
@@ -442,28 +470,52 @@ def register(db_path, demo=False, writable=False):
                 with ui.card().classes('w-full p-4'):
                     grid_table([dict(s,status_label='Активный' if s['status']=='active' else 'Закрыт') for s in seasons],
                                [('id','Номер'),('start_date','Начало'),('end_date','Окончание'),('status_label','Статус')],
-                               detail=lambda s: refresh_seasons(s['id']))
+                               detail=lambda s: refresh_seasons(s['id']),search_state=state['searches'],search_key=page)
             elif page == 'Отчёты':
                 with ui.card().classes('w-full p-4'):
                     ui.label('Журнал движений товара').classes('text-lg font-semibold')
                     ui.label('Исторический журнал отображается без исправления данных. Выгрузка доступна в разделе «Сводный учёт».').classes('text-sm muted')
-                    grid_table(data['movements'],[('id','ID'),('date','Дата'),('name','Товар'),('size','Размер'),('type','Операция'),('quantity','Количество'),('source_id','Источник')])
+                    grid_table(data['movements'],[('id','ID'),('date','Дата'),('name','Товар'),('size','Размер'),('type','Операция'),('quantity','Количество'),('source_id','Источник')],search_state=state['searches'],search_key=page)
             else:
                 with ui.card().classes('w-full p-5 gap-4'):
                     ui.label('Хранилище').classes('text-xl font-semibold')
                     ui.label(str(Path(db_path).resolve())).classes('break-all text-sm')
                     ui.label('Подключение: SQLite, ' + ('чтение и запись' if writable else 'только чтение'))
                     ui.separator()
-                    ui.label('Резервное копирование и интеграция Telegram').classes('font-medium')
-                    ui.label('Будут подключены после согласования интерфейса.').classes('text-sm muted')
+                    ui.label('Автообновление: проверка изменений SQLite каждые 2 секунды.').classes('text-sm')
+                    ui.label('При открытой форме обновление откладывается до её закрытия.').classes('text-sm muted')
+                    ui.label('Резервное копирование и Telegram-бот пока не подключены.').classes('text-sm muted')
 
         content()
 
+        def sync_tick():
+            nonlocal seen_version
+            try:
+                version = watcher.version()
+                if version == seen_version and view_loaded:
+                    sync_status.set_text('Автообновление')
+                    return
+                # A refreshable rebuild deletes dialogs anchored inside it, so
+                # postpone while any dialog in this tab is open.
+                if any(isinstance(element, Dialog) and element.value for element in client.elements.values()):
+                    sync_status.set_text('Есть изменения · после закрытия окна')
+                    return
+                refresh_seasons(follow_active=True)
+                if view_loaded:
+                    seen_version = version
+                    sync_status.set_text('Автообновление')
+                else:
+                    sync_status.set_text('Не удалось обновить · повторим')
+            except (OSError, sqlite3.Error, ValueError):
+                sync_status.set_text('База недоступна · повторим')
 
-def order_table(data, orders, record_actions=None):
+        ui.timer(2.0, sync_tick, immediate=False).mark('live-sync-timer')
+
+
+def order_table(data, orders, record_actions=None, *, search_state=None, search_key=None):
     def order_detail(row):
         items = [dict(i,line_id=n) for n,i in enumerate(data['order_items']) if i['order_id']==row['id']]
         item_dialog(f"Заказ №{row['id']} — {row['client_fio']}",items,
                     [('name','Товар'),('size','Размер'),('quantity','Количество'),('price_at_moment','Цена, ₽')], actions=(lambda d: record_actions(d,'заказ',row,items)) if record_actions else None)
     records=[dict(o,status='Проведён' if o['active'] else 'Отменён') for o in orders]
-    return grid_table(records,[('id','Номер'),('client_fio','Клиент'),('date','Дата'),('total_sum','Сумма, ₽'),('status','Статус')],detail=order_detail)
+    return grid_table(records,[('id','Номер'),('client_fio','Клиент'),('date','Дата'),('total_sum','Сумма, ₽'),('status','Статус')],detail=order_detail,search_state=search_state,search_key=search_key)
