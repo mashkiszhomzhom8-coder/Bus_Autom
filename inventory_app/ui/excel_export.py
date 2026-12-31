@@ -31,8 +31,13 @@ def decorate(sheet, widths):
 def export_season(path, season_id, photo_loader=None):
     with read_database(path) as conn:
         data = inventory_snapshot(conn, season_id)
-    if data['season']['status'] != 'active':
-        raise ValueError('Выгрузка доступна для текущего активного сезона')
+        if data['archive_mode'] == 'snapshot':
+            return conn.execute('SELECT excel_report FROM season_archives WHERE season_id=?', (season_id,)).fetchone()[0]
+    return render_season(data, photo_loader)
+
+
+def render_season(data, photo_loader=None):
+    season_id = data['season']['id']
     _, products = summary_grid(data)
     supplies = sorted((s for s in data['supplies'] if s['active']), key=lambda s: s['id'])
     orders = sorted((o for o in data['orders'] if o['active']), key=lambda o: o['id'])
@@ -52,7 +57,7 @@ def export_season(path, season_id, photo_loader=None):
         text_cell(sheet, 1, col, f"Заказ #{order['id']}. {order['client_fio']}, {order['tg_user'] or ''}, {order['date']}")
     for row, product in enumerate(products, 2):
         pid = product['id']
-        first = product.get(f"supply_{supplies[0]['id']}") if supplies else None
+        first = product.get(f"supply_{supplies[0]['id']}") if supplies else 0
         values = [pid, product['name'], product['price'], None, product['size'], first,
                   None if product['opening_stock'] is None else product['opening_stock']+product['adjustment'], product['stock']]
         for col, value in enumerate(values, 1):
@@ -72,9 +77,12 @@ def export_season(path, season_id, photo_loader=None):
             text_cell(summary, row, col, p[field])
     decorate(summary, [10,34,14,14,18,18,16,16,16,18])
     info = book.create_sheet('О выгрузке')
-    for row, value in enumerate([f"Сезон №{season_id}: {data['season']['start_date']}", 'Отчёт, не файл для обратной синхронизации.',
+    for row, value in enumerate([f"Сезон №{season_id}: {data['season']['start_date']} — {data['season']['end_date'] or 'сейчас'}", 'Отчёт, не файл для обратной синхронизации.',
                                  'Отменённые заказы и поставки исключены. Неактивные товары сохранены для истории.',
-                                 'G — стартовый остаток с накопленными корректировками, H — текущее наличие из БД.',
+                                 'G — стартовый остаток с накопленными корректировками, H — наличие за выбранный сезон.',
+                                 'Архив закрытия: зафиксированные данные.' if data['archive_mode'] == 'snapshot' else
+                                 'Старый архив: остатки восстановлены по операциям, атрибуты каталога текущие.' if data['archive_mode'] == 'legacy' else
+                                 'Текущий сезон.',
                                  'F — первая проведённая поставка по ID; при переполнении зоны I:T заказы сдвигаются вправо.'], 1):
         text_cell(info, row, 1, value)
     info.column_dimensions['A'].width = 110

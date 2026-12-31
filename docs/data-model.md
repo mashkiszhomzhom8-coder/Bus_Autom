@@ -108,3 +108,12 @@ erDiagram
 - `inventory_items` уникальны по паре `(inventory_check_id, product_id)`.
 - Частичный уникальный индекс не допускает более одного `seasons.status = 'active'`.
 - Активные товары уникальны по сочетанию названия и размера.
+
+## Дополнение NiceGUI: архив закрытого сезона
+
+`season_archives` хранит один неизменяемый снимок на закрытый сезон:
+- `season_id INTEGER PRIMARY KEY REFERENCES seasons(id)` — связь 1:0..1 с сезоном;
+- `snapshot TEXT NOT NULL` — JSON с каталогом и учётом на дату закрытия;
+- `excel_report BLOB NOT NULL` — сформированный XLSX, включая доступные фото.
+
+Таблица создаётся в транзакции закрытия; исходные операции сохраняются в реляционных таблицах. Подробнее: [итерация 6](nicegui-iteration-6.md).

@@ -103,8 +103,9 @@ def test_export_legacy_columns_and_no_mutation(db):
     assert sheet.cell(row,8).value == stock(db)
     assert 'Сводный учёт' in book.sheetnames
     assert db.read_bytes() == before
-    with pytest.raises(ValueError):
-        export_season(db,1)
+    legacy = load_workbook(BytesIO(export_season(db,1)))
+    assert any("Старый архив" in str(cell.value) for cell in legacy["О выгрузке"]["A"])
+    assert db.read_bytes() == before
 
 
 def test_export_large_supply_zone_does_not_overwrite(db):

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
+import json
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,6 +35,10 @@ def inventory_snapshot(conn, season_id):
     if season is None:
         raise ValueError('Сезон не найден')
     active = season['status'] == 'active'
+    if not active and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='season_archives'").fetchone():
+        archive = conn.execute('SELECT snapshot FROM season_archives WHERE season_id=?', (season_id,)).fetchone()
+        if archive is not None:
+            return json.loads(archive['snapshot'])
     columns = {row['name'] for row in conn.execute('PRAGMA table_info(products)')}
     photo = 'p.photo_path' if 'photo_path' in columns else 'NULL'
     products = rows(conn, f"""
@@ -47,14 +52,14 @@ def inventory_snapshot(conn, season_id):
     order_items = rows(conn, """
         SELECT i.order_id, i.product_id, i.quantity, i.price_at_moment, p.name, p.size
         FROM order_items i JOIN orders o ON o.id = i.order_id
-        JOIN products p ON p.id = i.product_id WHERE o.season_id = ?
+        JOIN products p ON p.id = i.product_id WHERE o.season_id = ? ORDER BY i.id
     """, (season_id,))
     supply_status = 'active' if 'active' in {r['name'] for r in conn.execute('PRAGMA table_info(supply_batch)')} else '1 AS active'
     supplies = rows(conn, f'SELECT id, date, {supply_status} FROM supply_batch WHERE season_id = ? ORDER BY date, id', (season_id,))
     supply_items = rows(conn, """
         SELECT i.supply_batch_id, i.product_id, i.quantity, i.price_at_moment, p.name, p.size
         FROM supply_items i JOIN supply_batch b ON b.id = i.supply_batch_id
-        JOIN products p ON p.id = i.product_id WHERE b.season_id = ?
+        JOIN products p ON p.id = i.product_id WHERE b.season_id = ? ORDER BY i.id
     """, (season_id,))
     check_kind = "c.kind" if "kind" in {r["name"] for r in conn.execute("PRAGMA table_info(inventory_check)")} else "'legacy'"
     inventory = rows(conn, f"""
@@ -92,7 +97,7 @@ def inventory_snapshot(conn, season_id):
         p['calculated_stock'] = None if opening is None else opening + p['supplied'] - p['sold'] + p['adjustment']
         p['stock'] = p['current_stock'] if active else p['calculated_stock']
         p['status'] = 'Активен' if p['active'] else 'Неактивен'
-    return dict(season=dict(season), products=products, orders=orders, order_items=order_items,
+    return dict(season=dict(season), archive_mode=None if active else 'legacy', products=products, orders=orders, order_items=order_items,
                 supplies=supplies, supply_items=supply_items, inventory=inventory, movements=movements)
 
 

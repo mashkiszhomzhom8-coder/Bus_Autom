@@ -195,3 +195,41 @@ async def test_catalog_all_and_inventory_form(tmp_path, monkeypatch):
     with read_database(db) as conn:
         assert conn.execute('SELECT current_stock FROM products WHERE id=1').fetchone()[0]==0
         assert conn.execute('SELECT current_stock FROM products WHERE id=2').fetchone()[0]==12
+
+
+@pytest.mark.asyncio
+async def test_season_closing_ui(tmp_path, monkeypatch):
+    from inventory_app.ui.queries import read_database, inventory_snapshot
+    db=tmp_path/'demo.db'
+    create_demo(db)
+    monkeypatch.setenv('BUSAUTOM_TEST_DB',str(db))
+    before=db.read_bytes()
+    async with user_simulation(main_file=Path(__file__).with_name('nicegui_test_app.py')) as user:
+        await user.open('/')
+        user.find(marker='nav-Сезоны').click()
+        await user.should_see(marker='close-season')
+        user.find(marker='close-season').click()
+        await user.should_see(marker='confirm-close-season')
+        assert not next(iter(user.find(marker='confirm-close-season').elements)).enabled
+        user.find(marker='cancel-close-season').click()
+        await user.should_not_see(marker='confirm-close-season')
+        assert db.read_bytes()==before
+        user.find(marker='close-season').click()
+        await user.should_see(marker='close-season-ack')
+        user.find(marker='close-season-ack').click()
+        await asyncio.sleep(.1)
+        assert next(iter(user.find(marker='confirm-close-season').elements)).enabled
+        user.find(marker='confirm-close-season').click()
+        await user.should_not_see(marker='confirm-close-season', retries=50)
+        select=next(iter(user.find(marker='season-select').elements))
+        assert select.value==3
+        with user.client:
+            select.value=2
+        await asyncio.sleep(.1)
+        assert not next(iter(user.find(marker='close-season').elements)).enabled
+        user.find(marker='nav-Сводный-учёт').click()
+        await user.should_see(marker='export-season')
+        assert next(iter(user.find(marker='export-season').elements)).enabled
+    with read_database(db) as conn:
+        assert inventory_snapshot(conn,2)['archive_mode']=='snapshot'
+        assert inventory_snapshot(conn,3)['season']['status']=='active'

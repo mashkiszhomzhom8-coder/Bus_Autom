@@ -1,15 +1,16 @@
 """Local NiceGUI inventory dashboard."""
 from pathlib import Path
+from datetime import date
 import sqlite3
 
-from nicegui import ui, app
+from nicegui import ui, app, run
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from .forms import product_form, transaction_form, confirm_status
 from .record_changes import set_product_active, set_order_active, set_supply_active
 from .excel_export import export_season
 from .inventory_form import inventory_form
-from .seasons import close_season
+from .seasons import close_season, closing_token, closing_errors
 from .photos import photo_data, photo_url, resolve_photo
 from .queries import PROJECT_ROOT, read_database, season_list, inventory_snapshot, summary_grid
 
@@ -148,8 +149,27 @@ def register(db_path, demo=False, writable=False):
             content.refresh()
 
         def set_season(e):
-            state['season'] = e.value
+            if state['season'] != e.value:
+                state['season'] = e.value
+                content.refresh()
+
+        def refresh_seasons(selected=None):
+            with read_database(db_path) as conn:
+                seasons[:] = season_list(conn)
+            labels.clear()
+            labels.update({s['id']: f"Сезон №{s['id']} • {s['start_date']} — {s['end_date'] or 'сейчас'}"
+                           + (' · активный' if s['status']=='active' else ' · архив') for s in seasons})
+            state['season'] = selected if selected in labels else state['season']
+            if state['season'] not in labels:
+                state['season'] = next((s['id'] for s in seasons if s['status']=='active'), None)
+            season_select.set_options(labels, value=state['season'])
             content.refresh()
+
+        def refresh_page():
+            try:
+                refresh_seasons()
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                ui.notify(f'Ошибка обновления: {exc}', type='negative')
 
         with ui.left_drawer(value=True, fixed=True).props('width=232').classes('p-4'):
             with ui.row().classes('items-center gap-3 mb-8'):
@@ -176,7 +196,7 @@ def register(db_path, demo=False, writable=False):
             ui.space()
             season_select = ui.select(labels, value=state['season'], on_change=set_season).mark('season-select').props('outlined dense options-dense').classes('w-80')
             ui.switch('Тёмная тема', value=False, on_change=lambda e: dark.enable() if e.value else dark.disable()).mark('theme-switch').props('color=amber-7').classes('text-sm')
-            ui.button(icon='refresh', on_click=lambda: content.refresh()).props('flat round').tooltip('Обновить данные')
+            ui.button(icon='refresh', on_click=refresh_page).props('flat round').tooltip('Обновить данные')
 
         @ui.refreshable
         def content():
@@ -199,7 +219,8 @@ def register(db_path, demo=False, writable=False):
                 return
             active = data['season']['status']=='active'
             if not active:
-                ui.label('Архив: остатки рассчитаны по данным сезона; названия, цены каталога и статусы товаров — текущие.').classes('text-sm muted')
+                ui.label('Архив: зафиксированы данные на момент закрытия.' if data['archive_mode']=='snapshot' else
+                         'Старый архив: остатки рассчитаны по операциям; названия, цены и статусы товаров — текущие.').classes('text-sm muted')
             season_id = data['season']['id']
             can_edit = writable and active
             page = state['page']
@@ -310,7 +331,6 @@ def register(db_path, demo=False, writable=False):
                         except Exception as exc:
                             ui.notify(f'Ошибка выгрузки: {exc}', type='negative')
                     button = ui.button('Выгрузить Excel', icon='download', on_click=download).mark('export-season').classes('action-button')
-                    button.set_enabled(active)
                     cols, records = summary_grid(data)
                     cols.insert(0, {'field':'photo_html','headerName':'Фото','pinned':'left','width':74,'sortable':False,'filter':False})
                     for record in records:
@@ -362,34 +382,59 @@ def register(db_path, demo=False, writable=False):
                                ('count','Проверено'),('adjusted','Расхождений'),('plus','Излишек'),('minus','Недостача')], detail=check_detail)
             elif page == 'Сезоны':
                 def confirm_close():
-                    expected = {p['id']: p['current_stock'] for p in products}
-                    with ui.dialog() as dialog, ui.card().classes('form-card'):
+                    try:
+                        with read_database(db_path) as conn:
+                            preview = inventory_snapshot(conn, season_id)
+                        expected = {p['id']: p['stock'] for p in preview['products']}
+                        token = closing_token(preview)
+                        errors = closing_errors(preview, date.today())
+                    except Exception as exc:
+                        ui.notify(str(exc), type='negative')
+                        return
+                    negative = [p for p in preview['products'] if p['stock'] is not None and p['stock'] < 0]
+                    with ui.dialog().props('persistent') as dialog, ui.card().classes('form-card wide-form'):
                         ui.label(f'Закрыть сезон №{season_id}?').classes('form-title')
-                        ui.label('Все остатки будут перенесены в новый сезон. Заказы, поставки и история останутся в архиве.')
-                        ui.label(f"Позиций: {len(expected)} · отрицательных остатков: {sum(v < 0 for v in expected.values())}")
+                        ui.label(f"Дата закрытия и начала нового сезона: {date.today().isoformat()}").classes('muted')
+                        ui.label('Все остатки будут перенесены в новый сезон. Заказы, поставки, история и Excel-отчёт останутся в архиве.')
+                        ui.label(f"Позиций: {len(expected)} · заказов: {sum(o['active'] for o in preview['orders'])} · поставок: {sum(s['active'] for s in preview['supplies'])}")
+                        if negative:
+                            ui.label(f'Отрицательных остатков: {len(negative)}. Они перенесутся без изменений.').classes('form-error')
+                            grid_table(negative, [('id','ID'),('name','Товар'),('size','Размер'),('stock','Наличие')])
+                        if errors:
+                            ui.label('Закрытие недоступно:\n'+'\n'.join(errors)).classes('form-error')
                         ui.label('Отменить закрытие через интерфейс нельзя.').classes('muted')
+                        ack = ui.checkbox('Подтверждаю закрытие и перенос текущих остатков').mark('close-season-ack')
                         failure = ui.label('').classes('form-error')
-                        def submit():
+                        saving = False
+                        def dismiss():
+                            dialog.close()
+                            dialog.delete()
+                        async def submit():
+                            nonlocal saving
+                            if saving or not ack.value or errors:
+                                return
+                            saving = True
                             button.disable()
+                            ack.disable()
+                            cancel.disable()
                             try:
-                                new_id = close_season(db_path, season_id, expected)
+                                new_id = await run.io_bound(close_season, db_path, season_id, expected, expected_token=token)
                             except Exception as exc:
                                 failure.set_text(str(exc))
-                                button.enable()
+                                cancel.enable()
                                 return
-                            dialog.close()
-                            with read_database(db_path) as conn:
-                                seasons[:] = season_list(conn)
-                            labels.clear()
-                            labels.update({s['id']: f"Сезон №{s['id']} • {s['start_date']} — {s['end_date'] or 'сейчас'}"
-                                           + (' · активный' if s['status']=='active' else ' · архив') for s in seasons})
-                            state['season'] = new_id
-                            season_select.set_options(labels, value=new_id)
-                            content.refresh()
+                            dismiss()
+                            try:
+                                refresh_seasons(new_id)
+                            except Exception as exc:
+                                ui.notify(f'Сезон закрыт. Обновите страницу для нового сезона: {exc}', type='warning')
+                                return
                             ui.notify(f'Сезон закрыт. Открыт сезон №{new_id}', type='positive')
                         with ui.row().classes('w-full justify-end'):
-                            ui.button('Отмена', on_click=dialog.close).props('flat')
+                            cancel = ui.button('Отмена', on_click=dismiss).props('flat').mark('cancel-close-season')
                             button = ui.button('Закрыть и открыть новый', on_click=submit).classes('action-button').mark('confirm-close-season')
+                            button.disable()
+                            ack.on_value_change(lambda e: button.set_enabled(bool(e.value) and not errors and not saving))
                     dialog.open()
                 with ui.row().classes('w-full justify-between items-center'):
                     ui.label('Архив сезонов и перенос остатков').classes('muted')
@@ -397,7 +442,7 @@ def register(db_path, demo=False, writable=False):
                 with ui.card().classes('w-full p-4'):
                     grid_table([dict(s,status_label='Активный' if s['status']=='active' else 'Закрыт') for s in seasons],
                                [('id','Номер'),('start_date','Начало'),('end_date','Окончание'),('status_label','Статус')],
-                               detail=lambda s: ui.notify('Выберите сезон в верхнем списке для просмотра'))
+                               detail=lambda s: refresh_seasons(s['id']))
             elif page == 'Отчёты':
                 with ui.card().classes('w-full p-4'):
                     ui.label('Журнал движений товара').classes('text-lg font-semibold')
