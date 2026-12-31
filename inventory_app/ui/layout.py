@@ -9,6 +9,7 @@ from .forms import product_form, transaction_form, confirm_status
 from .record_changes import set_product_active, set_order_active, set_supply_active
 from .excel_export import export_season
 from .inventory_form import inventory_form
+from .seasons import close_season
 from .photos import photo_data, photo_url, resolve_photo
 from .queries import PROJECT_ROOT, read_database, season_list, inventory_snapshot, summary_grid
 
@@ -173,8 +174,7 @@ def register(db_path, demo=False, writable=False):
         with ui.header().classes('items-center px-6 gap-4'):
             ui.label('Управление складом').classes('font-semibold text-lg')
             ui.space()
-            if labels:
-                ui.select(labels, value=state['season'], on_change=set_season).mark('season-select').props('outlined dense options-dense').classes('w-80')
+            season_select = ui.select(labels, value=state['season'], on_change=set_season).mark('season-select').props('outlined dense options-dense').classes('w-80')
             ui.switch('Тёмная тема', value=False, on_change=lambda e: dark.enable() if e.value else dark.disable()).mark('theme-switch').props('color=amber-7').classes('text-sm')
             ui.button(icon='refresh', on_click=lambda: content.refresh()).props('flat round').tooltip('Обновить данные')
 
@@ -345,7 +345,7 @@ def register(db_path, demo=False, writable=False):
                 checks={}
                 for item in data['inventory']:
                     check=checks.setdefault(item['id'],dict(id=item['id'],date=item['date'],
-                          kind={'full':'Полная','partial':'Частичная','legacy':'Исходный / старый учёт'}.get(item['kind'],'Исходный / старый учёт'),
+                          kind={'full':'Полная','partial':'Частичная','legacy':'Исходный / старый учёт','opening':'Перенос остатков (не пересчёт)'}.get(item['kind'],'Исходный / старый учёт'),
                           count=0,adjusted=0,plus=0,minus=0))
                     check['count']+=1
                     check['adjusted']+=bool(item['difference'])
@@ -361,6 +361,39 @@ def register(db_path, demo=False, writable=False):
                     grid_table(list(checks.values()), [('id','Проверка'),('date','Дата'),('kind','Тип'),
                                ('count','Проверено'),('adjusted','Расхождений'),('plus','Излишек'),('minus','Недостача')], detail=check_detail)
             elif page == 'Сезоны':
+                def confirm_close():
+                    expected = {p['id']: p['current_stock'] for p in products}
+                    with ui.dialog() as dialog, ui.card().classes('form-card'):
+                        ui.label(f'Закрыть сезон №{season_id}?').classes('form-title')
+                        ui.label('Все остатки будут перенесены в новый сезон. Заказы, поставки и история останутся в архиве.')
+                        ui.label(f"Позиций: {len(expected)} · отрицательных остатков: {sum(v < 0 for v in expected.values())}")
+                        ui.label('Отменить закрытие через интерфейс нельзя.').classes('muted')
+                        failure = ui.label('').classes('form-error')
+                        def submit():
+                            button.disable()
+                            try:
+                                new_id = close_season(db_path, season_id, expected)
+                            except Exception as exc:
+                                failure.set_text(str(exc))
+                                button.enable()
+                                return
+                            dialog.close()
+                            with read_database(db_path) as conn:
+                                seasons[:] = season_list(conn)
+                            labels.clear()
+                            labels.update({s['id']: f"Сезон №{s['id']} • {s['start_date']} — {s['end_date'] or 'сейчас'}"
+                                           + (' · активный' if s['status']=='active' else ' · архив') for s in seasons})
+                            state['season'] = new_id
+                            season_select.set_options(labels, value=new_id)
+                            content.refresh()
+                            ui.notify(f'Сезон закрыт. Открыт сезон №{new_id}', type='positive')
+                        with ui.row().classes('w-full justify-end'):
+                            ui.button('Отмена', on_click=dialog.close).props('flat')
+                            button = ui.button('Закрыть и открыть новый', on_click=submit).classes('action-button').mark('confirm-close-season')
+                    dialog.open()
+                with ui.row().classes('w-full justify-between items-center'):
+                    ui.label('Архив сезонов и перенос остатков').classes('muted')
+                    ui.button('Закрыть сезон', icon='event_available', on_click=confirm_close).classes('action-button').mark('close-season').set_enabled(can_edit)
                 with ui.card().classes('w-full p-4'):
                     grid_table([dict(s,status_label='Активный' if s['status']=='active' else 'Закрыт') for s in seasons],
                                [('id','Номер'),('start_date','Начало'),('end_date','Окончание'),('status_label','Статус')],
