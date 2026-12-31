@@ -117,3 +117,8 @@ erDiagram
 - `excel_report BLOB NOT NULL` — сформированный XLSX, включая доступные фото.
 
 Таблица создаётся в транзакции закрытия; исходные операции сохраняются в реляционных таблицах. Подробнее: [итерация 6](nicegui-iteration-6.md).
+
+## Дополнение Telegram: заявки и лимиты
+
+- `telegram_requests`: ID заявки, Telegram chat_id и message_id (уникальная пара), имя и username клиента, исходный текст, season_id, JSON позиций/кандидатов/выбора, статус draft/pending/approved/rejected/cancelled, order_id (уникальная ссылка на проведённый заказ), дата создания. Статус approved и запись orders/order_items/prod_movement изменяются в одной транзакции.
+- `telegram_parse_usage`: chat_id/message_id (составной ключ) и день UTC. Ограничивает число обращений к платному API. Таблицы создаются при запуске бота и первом платном разборе соответственно.

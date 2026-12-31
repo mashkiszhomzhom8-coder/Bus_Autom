@@ -6,7 +6,7 @@
 
 Новый локальный интерфейс использует SQLite напрямую, без синхронизации с Excel.
 Рабочий запуск: `python3 app.py --write` (автоматическое подключение или ранее выбранный файл). Для безопасной проверки: `python3 app.py --demo --write`.
-Текущие этапы: [каталог, Excel и инвентаризация](docs/nicegui-iteration-5.md), [закрытие сезона и архив](docs/nicegui-iteration-6.md), [автоматическое обновление и рабочая база](docs/nicegui-iteration-7.md), [резервное копирование](docs/nicegui-iteration-8.md).
+Текущие этапы: [каталог, Excel и инвентаризация](docs/nicegui-iteration-5.md), [закрытие сезона и архив](docs/nicegui-iteration-6.md), [автоматическое обновление и рабочая база](docs/nicegui-iteration-7.md), [резервное копирование](docs/nicegui-iteration-8.md), [Telegram-бот](docs/nicegui-iteration-9.md).
 
 ## Что уже реализовано
 
@@ -44,7 +44,7 @@ Python, SQLite, Excel/VBA, xlwings.
 
 ## Статус и развитие
 
-REST API, Telegram-бот и LLM/RAG-интеграция **не реализованы** в текущем коде. Это возможные направления развития, а не существующие возможности проекта.
+Telegram-бот и RAG-разбор реализованы как MVP в локальном режиме. Для запуска необходимы собственные токены Telegram и (для LLM-разбора) OpenAI. [Инструкция](docs/nicegui-iteration-9.md). Отдельный REST API и облачное размещение пока не реализованы.
 
 ## Структура
 

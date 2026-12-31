@@ -34,3 +34,8 @@ real_catalog/
 
 # Private local backups
 backups/
+
+# Local secrets
+.env
+.env.*
+!.env.example
