@@ -6,6 +6,7 @@ import sqlite3
 from nicegui import ui, app, run, context
 from nicegui.elements.dialog import Dialog
 from .live_sync import DatabaseWatcher
+from .backups import backup_root, list_backups, create_backup
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from .forms import product_form, transaction_form, confirm_status
@@ -120,8 +121,9 @@ def item_dialog(title, entries, fields, actions=None):
     dialog.open()
 
 
-def register(db_path, demo=False, writable=False):
+def register(db_path, demo=False, writable=False, backup_status=None):
     writable = writable or demo
+    backup_status = backup_status if backup_status is not None else {'error': None}
 
     @app.get('/product-photos/{name:path}')
     def product_photo(name: str):
@@ -423,7 +425,7 @@ def register(db_path, demo=False, writable=False):
                     with ui.dialog().props('persistent') as dialog, ui.card().classes('form-card wide-form'):
                         ui.label(f'Закрыть сезон №{season_id}?').classes('form-title')
                         ui.label(f"Дата закрытия и начала нового сезона: {date.today().isoformat()}").classes('muted')
-                        ui.label('Все остатки будут перенесены в новый сезон. Заказы, поставки, история и Excel-отчёт останутся в архиве.')
+                        ui.label('Перед закрытием будет создана резервная копия. Все остатки будут перенесены в новый сезон. Заказы, поставки, история и Excel-отчёт останутся в архиве.')
                         ui.label(f"Позиций: {len(expected)} · заказов: {sum(o['active'] for o in preview['orders'])} · поставок: {sum(s['active'] for s in preview['supplies'])}")
                         if negative:
                             ui.label(f'Отрицательных остатков: {len(negative)}. Они перенесутся без изменений.').classes('form-error')
@@ -484,7 +486,39 @@ def register(db_path, demo=False, writable=False):
                     ui.separator()
                     ui.label('Автообновление: проверка изменений SQLite каждые 2 секунды.').classes('text-sm')
                     ui.label('При открытой форме обновление откладывается до её закрытия.').classes('text-sm muted')
-                    ui.label('Резервное копирование и Telegram-бот пока не подключены.').classes('text-sm muted')
+                    ui.separator()
+                    ui.label('Резервные копии').classes('text-xl font-semibold')
+                    ui.label(str(backup_root(db_path))).classes('text-sm break-all')
+                    ui.label('При запуске, каждые 24 часа работы и перед закрытием сезона. 14 автоматических и 10 предсезонных копий; ручные не удаляются.').classes('text-sm muted')
+                    if backup_status['error']:
+                        ui.label('Ошибка последнего резервного копирования: ' + backup_status['error']).classes('form-error')
+                    async def manual_backup():
+                        button.disable()
+                        try:
+                            result = await run.io_bound(create_backup, db_path, 'manual')
+                        except Exception as exc:
+                            backup_status['error'] = str(exc)
+                            ui.notify(f'Ошибка резервного копирования: {exc}', type='negative')
+                        else:
+                            backup_status['error'] = None
+                            ui.notify(f'Копия создана: {result.name}', type='positive')
+                        if not button.is_deleted:
+                            content.refresh()
+                    button = ui.button('Создать резервную копию', icon='backup', on_click=manual_backup).mark('manual-backup').classes('action-button')
+                    button.set_enabled(writable)
+                    try:
+                        entries = list_backups(db_path)
+                        if entries:
+                            kinds = {'automatic':'Автоматическая','before-season':'Перед закрытием','manual':'Ручная'}
+                            grid_table([dict(id=n, date=b['stamp'].astimezone().strftime('%d.%m.%Y %H:%M:%S'),
+                                             kind=kinds[b['kind']], folder=b['folder'].name, photos=b['photos'],
+                                             missing=len(b['missing_photos'])) for n,b in enumerate(entries)],
+                                       [('date','Дата'),('kind','Тип'),('photos','Фото'),('missing','Не найдено фото'),('folder','Папка')]).mark('backup-table')
+                        else:
+                            ui.label('Резервных копий пока нет.').classes('muted')
+                    except (OSError, KeyError) as exc:
+                        ui.label(f'Не удалось прочитать список копий: {exc}').classes('form-error')
+                    ui.label('Для восстановления скопируйте выбранную папку в новое место и запустите приложение с --db к её inventory.db.').classes('text-sm muted')
 
         content()
 

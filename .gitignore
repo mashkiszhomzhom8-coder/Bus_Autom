@@ -31,3 +31,6 @@ real_catalog/
 # Local database selection
 .busautom-local.json
 .busautom-local.tmp
+
+# Private local backups
+backups/

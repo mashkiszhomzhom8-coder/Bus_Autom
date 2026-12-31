@@ -6,6 +6,7 @@ from .operations import write_transaction
 from .queries import inventory_snapshot
 from .excel_export import render_season
 from .photos import photo_data
+from .backups import create_backup
 
 
 def snapshot_json(data):
@@ -50,6 +51,10 @@ def close_season(path, season_id, expected_stock, *, expected_token=None):
         errors = closing_errors(data, today)
         if errors:
             raise ValueError('\n'.join(errors))
+
+        # BEGIN IMMEDIATE already excludes other writers; copy the committed
+        # state through a separate read connection before changing anything.
+        create_backup(path, 'before-season')
 
         # Keep a historical read model and the exact report (including photos).
         # The source records remain in their normal relational tables.
