@@ -103,3 +103,61 @@ async def test_real_db_readonly(tmp_path, monkeypatch):
         await user.should_see(marker='create-Заказы')
         assert not next(iter(user.find(marker='create-Заказы').elements)).enabled
     assert db.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_edit_cancel_restore_ui(tmp_path, monkeypatch):
+    from inventory_app.ui.queries import read_database
+    db = tmp_path / 'demo.db'
+    create_demo(db)
+    monkeypatch.setenv('BUSAUTOM_TEST_DB', str(db))
+    async with user_simulation(main_file=Path(__file__).with_name('nicegui_test_app.py')) as user:
+        await user.open('/')
+
+        async def open_record(pid):
+            table = next(t for t in user.find(ui.table).elements if any(r.get('id') == pid for r in t.rows))
+            row = next(r for r in table.rows if r['id'] == pid)
+            user.find(ui.table).trigger('selection', {'added':True,'rows':[row],'keys':[pid]})
+            await user.should_see(marker='toggle-record')
+
+        await open_record(1)
+        user.find(marker='edit-record').click()
+        await user.should_see(marker='product-price')
+        with user.client:
+            next(iter(user.find(marker='product-price').elements)).value = 4100
+        user.find(marker='save-operation').click()
+        await user.should_not_see(marker='product-price')
+        await open_record(1)
+        user.find(marker='toggle-record').click()
+        await user.should_see(marker='confirm-status')
+        user.find(marker='confirm-status').click()
+        await user.should_not_see(marker='confirm-status')
+        await open_record(1)
+        await user.should_not_see(marker='edit-record')
+        user.find(marker='toggle-record').click()
+        await user.should_see(marker='confirm-status')
+        user.find(marker='confirm-status').click()
+        await user.should_not_see(marker='confirm-status')
+        user.find(marker='nav-Заказы').click()
+        await user.should_see(marker='create-Заказы')
+        await open_record(1)
+        user.find(marker='edit-record').click()
+        await user.should_see(marker='order-client')
+        with user.client:
+            next(iter(user.find(marker='order-client').elements)).value = 'Обновлённый клиент'
+        user.find(marker='save-operation').click()
+        await user.should_not_see(marker='order-client')
+        user.find(marker='nav-Поставки').click()
+        await user.should_see(marker='create-Поставки')
+        await open_record(1)
+        user.find(marker='toggle-record').click()
+        await user.should_see(marker='confirm-status')
+        user.find(marker='confirm-status').click()
+        await user.should_not_see(marker='confirm-status')
+        user.find(marker='nav-Сводный-учёт').click()
+        await user.should_see(marker='export-season')
+        assert next(iter(user.find(marker='export-season').elements)).enabled
+    with read_database(db) as conn:
+        assert tuple(conn.execute('SELECT price,active FROM products WHERE id=1').fetchone()) == (4100,1)
+        assert conn.execute('SELECT client_fio FROM orders WHERE id=1').fetchone()[0] == 'Обновлённый клиент'
+        assert conn.execute('SELECT active FROM supply_batch WHERE id=1').fetchone()[0] == 0

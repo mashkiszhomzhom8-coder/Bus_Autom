@@ -5,7 +5,9 @@ import mimetypes
 import sqlite3
 
 from nicegui import ui
-from .forms import product_form, transaction_form
+from .forms import product_form, transaction_form, confirm_status
+from .record_changes import set_product_active, set_order_active, set_supply_active
+from .excel_export import export_season
 from .queries import PROJECT_ROOT, read_database, season_list, inventory_snapshot, summary_grid
 
 PAGES = {
@@ -105,14 +107,25 @@ def grid_table(records, fields, *, row_key='id', detail=None):
                          selection='single' if detail else None).classes('w-full')
         search.bind_value_to(table, 'filter')
         if detail:
-            table.on_select(lambda e: detail(e.selection[0]) if e.selection else None)
+            def selected(e):
+                if not e.selection:
+                    return
+                key = e.selection[0].get(row_key)
+                record = next((r for r in table.rows if r[row_key] == key), None)
+                table.selected = []
+                table.update()
+                if record:
+                    detail(record)
+            table.on_select(selected)
         return table
 
 
-def item_dialog(title, entries, fields):
+def item_dialog(title, entries, fields, actions=None):
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-3xl'):
         ui.label(title).classes('text-xl font-semibold')
         grid_table(entries, fields, row_key='line_id')
+        if actions:
+            actions(dialog)
         ui.button('Закрыть', on_click=dialog.close).props('flat').classes('self-end')
     dialog.open()
 
@@ -194,10 +207,40 @@ def register(db_path, demo=False, writable=False):
             active = data['season']['status']=='active'
             if not active:
                 ui.label('Архив: остатки рассчитаны по данным сезона; названия, цены каталога и статусы товаров — текущие.').classes('text-sm muted')
+            season_id = data['season']['id']
+            can_edit = writable and active
             page = state['page']
             products = data['products']
             orders = data['orders']
             valid_orders = [o for o in orders if o['active']]
+            def record_actions(dialog, kind, record, items=()):
+                if not can_edit:
+                    return
+                is_active = bool(record['active'])
+                def edit():
+                    dialog.close()
+                    if kind == 'товар':
+                        product_form(db_path, season_id, content.refresh, record=record)
+                    else:
+                        transaction_form(db_path, season_id, products, content.refresh, sale=kind == 'заказ',
+                                         start_date=data['season']['start_date'], record=record, items=items)
+                def change_status():
+                    dialog.close()
+                    restoring = not is_active
+                    action = {'товар':set_product_active,'заказ':set_order_active,'поставка':set_supply_active}[kind]
+                    messages = {
+                        'товар': 'Наличие не изменится. История сохранится.',
+                        'заказ': 'Остатки будут повторно списаны.' if restoring else 'Товары вернутся в наличие. История заказа сохранится.',
+                        'поставка': 'Товары снова поступят на склад.' if restoring else 'Количество поставки вычтется из наличия. Возможны отрицательные остатки.',
+                    }
+                    confirm_status(('Восстановить' if restoring else 'Удалить') + f' · №{record["id"]}',
+                                   messages[kind],
+                                   lambda: action(db_path, season_id, record['id'], restoring), content.refresh)
+                with ui.row().classes('w-full justify-end gap-2'):
+                    if is_active:
+                        ui.button('Редактировать', icon='edit', on_click=edit).mark('edit-record').props('flat')
+                    ui.button('Удалить' if is_active else 'Восстановить', icon='delete_outline' if is_active else 'restore',
+                              on_click=change_status).mark('toggle-record').props('outline no-caps')
             def actions(names):
                 with ui.row().classes('w-full justify-end items-center gap-2'):
                     for name in names:
@@ -227,7 +270,7 @@ def register(db_path, demo=False, writable=False):
                             ui.label(str(value)).classes('metric-value')
                 with ui.card().classes('w-full p-4'):
                     ui.label('Последние заказы').classes('text-lg font-semibold')
-                    order_table(data, orders[-10:][::-1])
+                    order_table(data, orders[-10:][::-1], record_actions)
             elif page == 'Товары':
                 actions(['Товары'])
                 status = ui.select(['Все','Активные','Неактивные'], value='Все', label='Статус').props('outlined dense').classes('w-48')
@@ -244,6 +287,7 @@ def register(db_path, demo=False, writable=False):
                                 with ui.row().classes('w-full justify-between'):
                                     ui.label(label).classes('muted')
                                     ui.label(str(value) if value is not None else '—').classes('font-semibold')
+                            record_actions(dialog, 'товар', p)
                             ui.button('Закрыть', on_click=dialog.close).props('flat').classes('self-end')
                         dialog.open()
                     table = grid_table(records,[('photo','Фото'),('id','ID'),('name','Наименование'),('size','Размер'),('price','Цена, ₽'),('stock','Наличие'),('status','Статус')],detail=product_detail)
@@ -254,9 +298,17 @@ def register(db_path, demo=False, writable=False):
                         table.selected = []
                         table.update()
                     status.on_value_change(filter_status)
-                    ui.label('Выберите строку, чтобы открыть карточку товара. Фото появятся после их переноса из Excel.').classes('text-xs muted')
+                    ui.label('Отметьте строку, чтобы открыть карточку товара и действия. Фото появятся после их переноса из Excel.').classes('text-xs muted')
             elif page == 'Сводный учёт':
                 with ui.card().classes('w-full p-4 gap-3'):
+                    def download():
+                        try:
+                            result = export_season(db_path, season_id, photo_data)
+                            ui.download(result, filename=f'BusAutom_season_{season_id}.xlsx')
+                        except Exception as exc:
+                            ui.notify(f'Ошибка выгрузки: {exc}', type='negative')
+                    button = ui.button('Выгрузить Excel', icon='download', on_click=download).mark('export-season').classes('action-button')
+                    button.set_enabled(active)
                     cols, records = summary_grid(data)
                     cols.insert(0, {'field':'photo_html','headerName':'Фото','pinned':'left','width':74,'sortable':False,'filter':False})
                     for record in records:
@@ -267,19 +319,21 @@ def register(db_path, demo=False, writable=False):
                     ag = ui.aggrid({'columnDefs':cols,'rowData':records,'defaultColDef':{'sortable':True,'resizable':True,'filter':True,'editable':False},
                                     'animateRows':False,'rowHeight':48}, html_columns=[0]).classes('w-full h-[560px] summary-grid')
                     search.on_value_change(lambda e: ag.run_grid_method('setGridOption','quickFilterText',e.value or ''))
-                    ui.label('Заказы показаны только проведённые. Прокрутите вправо для просмотра всех операций.').classes('text-xs muted')
+                    ui.label('Заказы и поставки показаны только проведённые. Прокрутите вправо для просмотра всех операций.').classes('text-xs muted')
             elif page == 'Заказы':
                 actions(['Заказы'])
+                ui.label('Отметьте строку заказа, чтобы открыть его карточку и действия.').classes('muted text-sm')
                 with ui.card().classes('w-full p-4'):
-                    order_table(data, orders[::-1])
+                    order_table(data, orders[::-1], record_actions)
             elif page == 'Поставки':
                 actions(['Поставки'])
+                ui.label('Отметьте строку поставки, чтобы открыть её карточку и действия.').classes('muted text-sm')
                 def supply_detail(row):
                     items = [dict(i,line_id=n) for n,i in enumerate(data['supply_items']) if i['supply_batch_id']==row['id']]
-                    item_dialog(f"Поставка №{row['id']}", items,[('name','Товар'),('size','Размер'),('quantity','Количество'),('price_at_moment','Цена, ₽')])
-                records = [dict(s,quantity=sum(i['quantity'] for i in data['supply_items'] if i['supply_batch_id']==s['id'])) for s in data['supplies']]
+                    item_dialog(f"Поставка №{row['id']}", items,[('name','Товар'),('size','Размер'),('quantity','Количество'),('price_at_moment','Цена, ₽')], actions=lambda d: record_actions(d,'поставка',row,items))
+                records = [dict(s,status='Проведена' if s['active'] else 'Отменена',quantity=sum(i['quantity'] for i in data['supply_items'] if i['supply_batch_id']==s['id'])) for s in data['supplies']]
                 with ui.card().classes('w-full p-4'):
-                    grid_table(records,[('id','Номер'),('date','Дата'),('quantity','Единиц товара')],detail=supply_detail)
+                    grid_table(records,[('id','Номер'),('date','Дата'),('quantity','Единиц товара'),('status','Статус')],detail=supply_detail)
             elif page == 'Инвентаризация':
                 with ui.card().classes('w-full p-4'):
                     ui.label('История проверок (поля прежнего Excel-учёта)').classes('text-lg font-medium')
@@ -293,7 +347,7 @@ def register(db_path, demo=False, writable=False):
             elif page == 'Отчёты':
                 with ui.card().classes('w-full p-4'):
                     ui.label('Журнал движений товара').classes('text-lg font-semibold')
-                    ui.label('Исторический журнал отображается без исправления данных. Выгрузка в Excel — следующий этап.').classes('text-sm muted')
+                    ui.label('Исторический журнал отображается без исправления данных. Выгрузка доступна в разделе «Сводный учёт».').classes('text-sm muted')
                     grid_table(data['movements'],[('id','ID'),('date','Дата'),('name','Товар'),('size','Размер'),('type','Операция'),('quantity','Количество'),('source_id','Источник')])
             else:
                 with ui.card().classes('w-full p-5 gap-4'):
@@ -307,10 +361,10 @@ def register(db_path, demo=False, writable=False):
         content()
 
 
-def order_table(data, orders):
+def order_table(data, orders, record_actions=None):
     def order_detail(row):
         items = [dict(i,line_id=n) for n,i in enumerate(data['order_items']) if i['order_id']==row['id']]
         item_dialog(f"Заказ №{row['id']} — {row['client_fio']}",items,
-                    [('name','Товар'),('size','Размер'),('quantity','Количество'),('price_at_moment','Цена, ₽')])
+                    [('name','Товар'),('size','Размер'),('quantity','Количество'),('price_at_moment','Цена, ₽')], actions=(lambda d: record_actions(d,'заказ',row,items)) if record_actions else None)
     records=[dict(o,status='Проведён' if o['active'] else 'Отменён') for o in orders]
     return grid_table(records,[('id','Номер'),('client_fio','Клиент'),('date','Дата'),('total_sum','Сумма, ₽'),('status','Статус')],detail=order_detail)

@@ -49,7 +49,8 @@ def inventory_snapshot(conn, season_id):
         FROM order_items i JOIN orders o ON o.id = i.order_id
         JOIN products p ON p.id = i.product_id WHERE o.season_id = ?
     """, (season_id,))
-    supplies = rows(conn, 'SELECT id, date FROM supply_batch WHERE season_id = ? ORDER BY date, id', (season_id,))
+    supply_status = 'active' if 'active' in {r['name'] for r in conn.execute('PRAGMA table_info(supply_batch)')} else '1 AS active'
+    supplies = rows(conn, f'SELECT id, date, {supply_status} FROM supply_batch WHERE season_id = ? ORDER BY date, id', (season_id,))
     supply_items = rows(conn, """
         SELECT i.supply_batch_id, i.product_id, i.quantity, i.price_at_moment, p.name, p.size
         FROM supply_items i JOIN supply_batch b ON b.id = i.supply_batch_id
@@ -76,7 +77,8 @@ def inventory_snapshot(conn, season_id):
             pid = item['product_id']
             result[pid] = result.get(pid, 0) + item[field]
         return result
-    incoming = add_by(supply_items, 'quantity')
+    active_supplies = {s['id'] for s in supplies if s['active']}
+    incoming = add_by([i for i in supply_items if i['supply_batch_id'] in active_supplies], 'quantity')
     sold = add_by([i for i in order_items if i['order_id'] in active_orders], 'quantity')
     adjustments = add_by(inventory, 'difference')
     products = [p for p in products if active or p['opening_stock'] is not None or p['id'] in involved]
@@ -108,6 +110,8 @@ def summary_grid(data):
     row_data = [dict(p) for p in data['products']]
     by_id = {p['id']: p for p in row_data}
     for supply in data['supplies']:
+        if not supply['active']:
+            continue
         field = f"supply_{supply['id']}"
         cols.append({'field': field, 'headerName': f"Поставка №{supply['id']} • {supply['date']}", 'width': 180})
         for item in data['supply_items']:
